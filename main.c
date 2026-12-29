@@ -649,9 +649,10 @@ static void render(struct output *o) {
 }
 static void layer_conf(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial, uint32_t w, uint32_t h) {
     struct output *o = d; zwlr_layer_surface_v1_ack_configure(l, serial);
+    if (l != o->layer) return; // still for the surface that is being replaced; drawing on the new one now would end the connection
     if (!o->configured) { o->configured = 1; render(o); }
 }
-static void layer_closed(void *d, struct zwlr_layer_surface_v1 *l) { ((struct output *)d)->configured = 0; quit(75, "overlay closed"); }
+static void layer_closed(void *d, struct zwlr_layer_surface_v1 *l) { if (l == ((struct output *)d)->layer) { ((struct output *)d)->configured = 0; quit(75, "overlay closed"); } }
 static const struct zwlr_layer_surface_v1_listener layer_l = { layer_conf, layer_closed };
 
 static void surface_create(struct output *o) {
@@ -906,8 +907,8 @@ static void on_process(void *d) {
     }
 }
 static void on_state(void *d, enum pw_stream_state a, enum pw_stream_state s, const char *e) {
-    if (s == PW_STREAM_STATE_ERROR) quit(1, e ? e : "screencast error");
-    else if (s == PW_STREAM_STATE_UNCONNECTED && a != s) quit(1, "screencast ended");
+    if (s == PW_STREAM_STATE_ERROR) quit(75, e ? e : "screencast error");
+    else if (s == PW_STREAM_STATE_UNCONNECTED && a != s) quit(75, "screencast ended");
 }
 static const struct pw_stream_events stream_ev = { PW_VERSION_STREAM_EVENTS, .state_changed = on_state, .param_changed = on_param, .process = on_process };
 
@@ -1304,10 +1305,15 @@ static int selftest(void) {
 }
 
 static void on_wl(void *d, int fd, uint32_t mask) {
-    if (mask & (SPA_IO_ERR | SPA_IO_HUP) || wl_display_dispatch(dpy) < 0) { quit(1, "wayland connection lost"); }
+    if (mask & (SPA_IO_ERR | SPA_IO_HUP) || wl_display_dispatch(dpy) < 0) { quit(75, "wayland connection lost"); }
     else wl_display_flush(dpy);
 }
 static void on_sig(void *d, int s) { pw_main_loop_quit(loop); }
+static void on_stress(void *d, uint64_t n) { // DC_STRESS: go through the replacement of the overlay all the time
+    static int k; for (struct output *o = outputs; o; o = o->next) {
+        if (o->configured && !o->oldsurf && k % 5 == 0) { zwlr_layer_surface_v1_set_size(o->layer, SIZE, SIZE - 1 - k / 5 % 2); wl_surface_commit(o->surf); } // makes the compositor answer to the old surface while the new one is waiting
+        o->raised = 0; overlay_raise(o); if (k++ % 3) poke(o); }
+}
 static void on_nap(void *d, uint64_t n) { for (struct output *o = outputs; o; o = o->next) if (o->visible) { o->asleep = 1; render(o); } }
 static void on_idle(void *d, uint64_t n) { for (struct output *o = outputs; o; o = o->next) if (o->visible) render(o); }
 static void on_alive(void *d, uint64_t n) { notify("WATCHDOG=1"); check_layers(.9); }
@@ -1354,6 +1360,7 @@ int main(int argc, char **argv) {
     if (opt.seconds) { struct timespec ts = { opt.seconds, 0 }; pw_loop_update_timer(l, pw_loop_add_timer(l, on_timer, NULL), &ts, NULL, false); }
     struct timespec sec = { 1, 0 }; pw_loop_update_timer(l, pw_loop_add_timer(l, on_alive, NULL), &sec, &sec, false);
     watch(confdir, IN_CLOSE_WRITE | IN_MOVED_TO, NULL); watch("/dev/input", IN_CREATE | IN_ATTRIB, (void *)1); scan_mice(); niri_connect();
+    if (getenv("DC_STRESS")) { struct timespec ms = { 0, atoi(getenv("DC_STRESS")) * 1000000 }; pw_loop_update_timer(l, pw_loop_add_timer(l, on_stress, NULL), &ms, &ms, false); }
     started = 1; notify("READY=1");
     wl_display_flush(dpy); if (!status) pw_main_loop_run(loop); hide_pointer(0);
     g_dbus_connection_call_sync(bus, SC, session, SC ".Session", "Stop", NULL, NULL, 0, 2000, NULL, NULL);

@@ -77,7 +77,9 @@ def switch(to):
     os.symlink(os.path.basename(to), tmp); os.replace(tmp, CURRENT)
 def active(): return subprocess.run(["systemctl", "--user", "-q", "is-active", "twirl.service"]).returncode == 0
 def restart():
-    subprocess.run([os.path.join(CURRENT, "twirl"), "on"], capture_output=True, timeout=20); time.sleep(3); return active()
+    subprocess.run([os.path.join(CURRENT, "twirl"), "on"], capture_output=True, timeout=20); time.sleep(3)
+    n = subprocess.run(["systemctl", "--user", "show", "-p", "NRestarts", "--value", "twirl.service"], capture_output=True, text=True).stdout.strip() # it starts again by itself after a crash
+    return active() and n in ("", "0")
 def install(v, release):
     final = os.path.join(APP, v); os.makedirs(APP, exist_ok=True); tmp = tempfile.mkdtemp(prefix=".new-", dir=APP)
     try:

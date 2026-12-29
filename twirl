@@ -12,10 +12,11 @@ case $1 in
 on) shift
     systemctl --user stop $unit 2>/dev/null
     theme=$(val xcursor-theme); size=$(val xcursor-size)
-    # "restore" runs after every exit, crash or watchdog kill. Exit status 75 = monitors changed, start again.
+    # "restore" runs after every exit, crash or watchdog kill. Exit status 75 = monitors changed or connection lost.
+    # It starts again after that and after crashes, but not endlessly: then the normal pointer stays.
     systemd-run --user --quiet --collect --unit=$unit --service-type=notify \
         -p WatchdogSec=3 -p WatchdogSignal=SIGKILL -p TimeoutStopSec=1 \
-        -p RestartForceExitStatus=75 -p RestartSec=1 \
+        -p Restart=on-abnormal -p RestartForceExitStatus=75 -p RestartSec=1 -p StartLimitIntervalSec=60 -p StartLimitBurst=6 \
         ${TWIRL_DEBUG:+-E DC_DEBUG=1 -p "StandardOutput=append:$XDG_RUNTIME_DIR/twirl.log"} -p "ExecStopPost=$here/twirl restore" \
         "$here/build/twirl" --hide --theme "${theme:-default}" --size "${size:-24}" "$@" || exit 1
     # Looks for updates while Twirl runs; the updater itself keeps to once a day and to the setting

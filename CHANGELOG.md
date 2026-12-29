@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- **No more switching off by itself:** Twirl could lose its connection to niri when a popup opened. Fixed.
+- **Starts again** by itself after a crash. If it keeps crashing, the normal pointer stays.
+
 ## 0.1.2
 
 - **Dragging:** the pointer stretches a little like rubber while you drag something and springs back when you let go. Set how much under Reactions, 0 turns it off.
