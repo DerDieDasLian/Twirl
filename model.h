@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Lian (whirlybyte). Additional terms: see NOTICE
 // Loads .glb/.gltf models with bones and animations and draws them with a small software rasteriser.
 #pragma once
 #include <stddef.h>

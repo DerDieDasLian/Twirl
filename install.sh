@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Lian (whirlybyte). Additional terms: see NOTICE
 # Installs Twirl into ~/.local, together with the packages it needs.
 #   curl -fsSL https://raw.githubusercontent.com/DerDieDasLian/Twirl/main/install.sh | sh
 # Remove it again:

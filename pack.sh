@@ -9,7 +9,7 @@ rm -rf dist
 mkdir -p dist/twirl/build
 cp build/twirl dist/twirl/build/
 strip dist/twirl/build/twirl
-cp -r twirl twirl-settings tools data VERSION LICENSE README.md CHANGELOG.md THIRD_PARTY.md dist/twirl/
+cp -r twirl twirl-settings tools data VERSION LICENSE NOTICE README.md CHANGELOG.md THIRD_PARTY.md dist/twirl/
 rm -rf dist/twirl/tools/__pycache__
 tar -C dist --owner=0 --group=0 --format=ustar -czf "dist/$name" twirl
 rm -rf dist/twirl

@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Lian (whirlybyte). Additional terms: see NOTICE
 # Starts and stops Twirl. "twirl" without arguments lists the commands.
 here=$(dirname "$(readlink -f "$0")")
 unit=twirl.service

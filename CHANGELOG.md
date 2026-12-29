@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **License:** GPL-3.0 with an attribution term, see NOTICE.
+
 ## 0.1.0
 
 - **First version:** ten pointers that turn, swing and react to clicks, scrolling and links, all adjustable in a settings window.

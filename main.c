@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Lian (whirlybyte). Additional terms: see NOTICE
 // twirl: animated pointer overlay for Wayland compositors with
 // layer-shell and the org.gnome.Mutter.ScreenCast interface (niri).
 // Only cursor metadata is read from the screencast; image data is never mapped.

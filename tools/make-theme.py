@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Lian (whirlybyte). Additional terms: see NOTICE
 """Build an invisible Xcursor theme whose images encode which shape they stand for.
 
 Row 0 holds 16 pixels with alpha 0 or 1 (of 255): magic byte 0xA5, then the shape id.

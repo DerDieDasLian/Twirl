@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Lian (whirlybyte). Additional terms: see NOTICE
 """Settings window for twirl. Changes are written at once and picked up live."""
 import glob, json, math, os, re, shutil, subprocess, sys, tempfile, locale
 import gi
@@ -367,6 +369,7 @@ class Window(Gtk.ApplicationWindow):
         else: self.upnote.set_label(T(f"Twirl {VERSION} läuft aus dem Quellcode-Ordner. Dort holst du Updates mit git pull und make.", f"Twirl {VERSION} runs from its source folder. Update it there with git pull and make.")); k.append(self.upnote)
         k = self.card(p); k.append(self.dim(T("Setzt Aussehen, Bewegung und Reaktionen auf die Anfangswerte.", "Resets look, motion and reactions to their defaults.")))
         b = Gtk.Button(label=T("Alles zurücksetzen", "Reset everything")); b.connect("clicked", self.on_reset); k.append(b)
+        k.append(self.dim(f"Twirl {VERSION} · © 2026 whirlybyte · GPL-3.0 · github.com/DerDieDasLian/Twirl"))
         self.accent(); self.building = False; self.stack.set_visible_child_name(page); self.nav[page].set_active(True); self.previews()
 
     def show_stage(self, replay=True):

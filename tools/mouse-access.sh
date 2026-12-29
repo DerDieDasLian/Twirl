@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Lian (whirlybyte). Additional terms: see NOTICE
 # Lets the logged-in user read mouse buttons and wheel. Devices that are also keyboards are left out.
 # usage (as root): mouse-access.sh install|remove
 rule=/etc/udev/rules.d/70-twirl.rules; old=/etc/udev/rules.d/70-dynamic-cursor.rules # earlier name

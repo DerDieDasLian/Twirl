@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Lian (whirlybyte). Additional terms: see NOTICE
 """Connects an unpacked Twirl with the desktop: invisible theme, app menu entry, command and niri config.
 
 usage: setup.py            set up (asks before it changes the niri config)

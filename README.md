@@ -80,4 +80,8 @@ Bug reports and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md
 
 ## License
 
-Twirl is free software under the [GPL-3.0](LICENSE). It includes [cgltf](https://github.com/jkuhlmann/cgltf), [stb_image](https://github.com/nothings/stb) and the wlr-layer-shell protocol, see [THIRD_PARTY.md](THIRD_PARTY.md). The whirlybyte name, logo and mascot belong to [whirlybyte](https://whirlybyte.dev) and are not covered by the license.
+Twirl is free software under the [GPL-3.0](LICENSE) with an [additional term](NOTICE): you may use, change and share it, but you have to name where it comes from. If you pass on Twirl or something based on it, keep the notice and this credit where users can find it:
+
+> Based on Twirl by whirlybyte - https://github.com/DerDieDasLian/Twirl
+
+Twirl includes [cgltf](https://github.com/jkuhlmann/cgltf), [stb_image](https://github.com/nothings/stb) and the wlr-layer-shell protocol, see [THIRD_PARTY.md](THIRD_PARTY.md). The whirlybyte logo and mascot belong to [whirlybyte](https://whirlybyte.dev) and are not covered by the license.

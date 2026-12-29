@@ -1,0 +1,29 @@
+Twirl
+Copyright (C) 2026 Lian (whirlybyte)
+https://github.com/DerDieDasLian/Twirl
+
+Twirl is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License, version 3, as published by the Free
+Software Foundation. The full text is in the file LICENSE. Twirl comes without
+any warranty.
+
+Additional terms under section 7 of the GNU General Public License, version 3:
+
+1. Attribution (section 7b). Everyone who passes on Twirl, a modified version
+   of it or a work based on it must keep this notice, and must keep the
+   following credit in the documentation that comes with it and, if the
+   program has a user interface, in a place there that users can find, such as
+   the settings or an "About" page:
+
+       Based on Twirl by whirlybyte - https://github.com/DerDieDasLian/Twirl
+
+   Unmodified copies may say "Twirl by whirlybyte" instead of "Based on".
+
+2. Origin (section 7c). Modified versions must be marked as changed and must
+   not be presented as the original Twirl.
+
+3. Names and logos (section 7e). These terms give no permission to use the
+   whirlybyte name, logo or mascot as a trademark. Naming them for the credit
+   above is always allowed.
+
+Third-party code keeps its own licenses, see THIRD_PARTY.md.

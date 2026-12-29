@@ -29,6 +29,10 @@ The tests never touch your settings or your running pointer, and GitHub runs the
 - Texts in the settings window have both languages: `T("Deutsch", "English")`.
 - Pointers and effects have to be your own work or free to use. Name the source in the pull request.
 
+## License of your contribution
+
+What you send in is published under the same terms as Twirl: the GPL-3.0 with the attribution term in [NOTICE](NOTICE).
+
 ## Releases
 
 Raise `VERSION`, add it to `CHANGELOG.md`, then push a tag such as `v0.2.0`. GitHub tests and builds on Debian 12 with `pack.sh`, so the program runs on newer systems too. Installed copies find the release within a day.

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Lian (whirlybyte). Additional terms: see NOTICE
 """Updates an installed Twirl from its GitHub releases. Only the Python standard library is used.
 
 usage: update.py            install the newest version
