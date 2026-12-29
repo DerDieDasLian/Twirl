@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Twirl">
+<defs>
+<path id="d" d="M128 112 L335 186 A122 122 0 1 1 173 329 Z"/>
+<linearGradient id="g" x1="150" y1="110" x2="350" y2="420" gradientUnits="userSpaceOnUse"><stop stop-color="#ff8cc4"/><stop offset="1" stop-color="#d9448c"/></linearGradient>
+</defs>
+<rect width="512" height="512" rx="116" fill="#24262c"/>
+<path d="M452 262 C470 392 372 474 248 462 C128 450 52 372 62 262 C68 196 108 160 148 152" stroke="#3c4049" stroke-width="30"/>
+<use href="#d" fill="#fff" stroke="#fff" stroke-width="66"/>
+<use href="#d" fill="url(#g)" stroke="url(#g)" stroke-width="26"/>
+<path d="M142 128 L212 152" stroke="#fff" stroke-opacity=".75" stroke-width="17"/>
+</svg>

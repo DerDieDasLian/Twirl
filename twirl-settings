@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""Settings window for twirl. Changes are written at once and picked up live."""
+import glob, math, os, re, shutil, subprocess, sys, tempfile, locale
+import gi
+gi.require_version("Gtk", "4.0"); gi.require_version("Gdk", "4.0"); gi.require_version("GdkPixbuf", "2.0"); gi.require_version("Graphene", "1.0"); gi.require_version("Gsk", "4.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Graphene, Gsk, Gtk
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+CTL = os.path.join(HERE, "twirl")
+CONF = os.path.join(GLib.get_user_config_dir(), "twirl", "config")
+PROG = os.path.join(HERE, "build", "twirl")
+DATA = os.path.join(GLib.get_user_data_dir(), "twirl"); CURSORS = os.path.join(DATA, "cursors"); EFFECTS = os.path.join(DATA, "effects")
+AUTOSTART = os.path.join(GLib.get_user_config_dir(), "autostart", "twirl.desktop")
+DEFAULTS = {"revision": "0", "style": "drop", "color": "#2f7bf6", "scale": "1.15", "bounce": "0.55", "length": "1.00", "rim": "auto", "rimwidth": "1.00", "shadow": "1.00", "opacity": "1.00", "shine": "1.00",
+            "turn": "1", "hold": "1", "turnspeed": "1.00", "shake": "1", "shakesize": "3.50", "shakesens": "1.00", "idle": "1", "nap": "6",
+            "click": "1", "effect": "splash", "effect2": "splash", "effect3": "splash", "squash": "1.00", "fxsize": "1.00", "fxcount": "1.00", "fxtime": "0.45", "scroll": "1", "arrows": "1", "scrollkick": "1.00", "linkgrow": "1.00", "dot": "1", "lang": ""}
+LOOKS = [("drop", "Tropfen", "Drop"), ("glass", "Wasser", "Water"), ("jelly", "Gelee", "Jelly"), ("beads", "Perlen", "Beads"), ("outline", "Kontur", "Outline"), ("crystal", "Kristall", "Crystal"),
+         ("3d", "3D-Pfeil", "3D arrow"), ("arrow", "Pfeil", "Arrow"), ("rocket", "Rakete", "Rocket"), ("ghost", "Geist", "Ghost")]
+COLORS = ["#2f7bf6", "#141418", "#f4f4f6", "#19b58a", "#f5a524", "#ee4b4b", "#ec5fa5"]
+def load():
+    c = dict(DEFAULTS); seen = set()
+    try:
+        for line in open(CONF):
+            k, _, v = line.strip().partition("=")
+            if k in c: c[k] = v
+            if k == "effect" and "effect2" not in seen: c["effect2"] = c["effect3"] = v
+            seen.add(k)
+    except OSError: pass
+    return c
+
+DE = (load()["lang"] or locale.setlocale(locale.LC_ALL, "") or "").startswith("de") # lang= in the config overrides the system
+def T(de, en): return de if DE else en
+
+CSS = """
+window.dc { background: @m_surface; color: @m_on; font-family: "Google Sans Flex", "Google Sans", "Adwaita Sans", sans-serif; }
+window.dc headerbar .title { font-size: 15px; letter-spacing: 0; }
+window.dc headerbar { background: @m_surface; color: @m_on2; box-shadow: none; border: none; min-height: 40px; }
+.dc .title { font-size: 25px; font-weight: 800; letter-spacing: -.4px; }
+.dc .state { font-weight: 600; }
+.dc .power { background: @m_low; border-radius: 28px; padding: 12px 14px 12px 20px; }
+.dc .page { padding: 0 20px 20px 4px; }
+.dc .card { background: @m_low; border-radius: 28px; padding: 18px 20px 20px 20px; margin-bottom: 10px; }
+.dc .head { font-size: 17px; font-weight: 700; }
+.dc .dim { color: @m_on2; font-size: 12px; }
+.dc button { background: @m_high; color: @m_on; border: none; box-shadow: none; text-shadow: none; border-radius: 22px; padding: 10px 18px; font-weight: 600; transition: border-radius 260ms cubic-bezier(.3, 1.6, .5, 1), background 160ms; }
+.dc button:hover { background: @m_highest; }
+.dc button:active { border-radius: 12px; }
+.dc button:disabled { opacity: .5; }
+.dc button:focus-visible, .dc switch:focus-visible, .dc scale:focus-visible { outline: 3px solid @m_primary; outline-offset: 2px; }
+.dc windowcontrols button { background: transparent; padding: 4px; }
+.dc button.nav { background: transparent; color: @m_on2; padding: 12px 18px; border-radius: 24px; }
+.dc button.nav:hover { background: @m_low; }
+.dc button.nav:checked { background: @m_primary; color: @m_onprimary; }
+.dc button.pick { background: transparent; padding: 4px 0; font-weight: 500; }
+.dc button.pick .face { background: @m_high; min-width: 72px; min-height: 72px; border-radius: 40px; border: 3px solid transparent; transition: border-radius 320ms cubic-bezier(.3, 1.7, .5, 1), background 200ms; }
+.dc button.pick:hover .face { background: @m_highest; }
+.dc button.pick:active .face { border-radius: 30px; }
+.dc button.pick:checked .face { background: @m_container; border-color: @m_primary; border-radius: 22px; }
+.dc button.pick:checked { font-weight: 700; }
+.dc button.pick .plus { font-size: 30px; font-weight: 400; color: @m_primary; }
+.dc button.swatch { min-width: 36px; min-height: 36px; padding: 0; border-radius: 20px; box-shadow: inset 0 0 0 1px alpha(white, .22); }
+.dc button.swatch:checked { border-radius: 11px; outline: 3px solid @m_primary; outline-offset: 3px; }
+.dc button.seg { background: @m_high; border-radius: 8px; padding: 9px 16px; }
+.dc button.seg:first-child { border-radius: 20px 8px 8px 20px; }
+.dc button.seg:last-child { border-radius: 8px 20px 20px 8px; }
+.dc button.seg:checked { background: @m_primary; color: @m_onprimary; border-radius: 20px; }
+.dc button.brand { background: transparent; padding: 6px 10px; }
+.dc button.brand:hover { background: @m_low; }
+.dc switch { background: @m_highest; border: 2px solid @m_outline; border-radius: 99px; min-width: 48px; min-height: 28px; padding: 0; transition: background 200ms; }
+.dc switch:checked { background: @m_primary; border-color: @m_primary; }
+.dc switch > slider { background: @m_outline; border: none; box-shadow: none; border-radius: 99px; min-width: 16px; min-height: 16px; margin: 6px; transition: margin 220ms cubic-bezier(.3, 1.6, .5, 1), background 200ms; }
+.dc switch:checked > slider { background: @m_onprimary; min-width: 22px; min-height: 22px; margin: 3px; }
+.dc scale { padding: 8px 6px; min-height: 28px; }
+.dc scale > trough { background: @m_container; border: none; outline: none; min-height: 16px; border-radius: 8px; }
+.dc scale > trough > highlight { background: @m_primary; border: none; min-height: 16px; border-radius: 8px 4px 4px 8px; }
+.dc scale > trough > slider { background: @m_primary; border: none; outline: none; min-width: 4px; min-height: 32px; margin: -8px 0; border-radius: 4px; box-shadow: 0 0 0 6px @m_low; }
+.dc scale:active > trough > slider { min-width: 2px; }
+.dc popover > contents { background: @m_high; color: @m_on; border: none; border-radius: 20px; padding: 6px; }
+.dc popover listview { background: transparent; color: @m_on; }
+.dc popover row { border-radius: 14px; }
+.dc popover row:hover { background: @m_highest; }
+.dc popover row:selected { background: @m_container; color: @m_on; }
+.dc entry, .dc spinbutton { background: @m_high; color: @m_on; border: none; border-radius: 16px; box-shadow: none; outline-color: @m_primary; min-height: 38px; }
+.dc spinbutton > text { padding-left: 14px; }
+.dc spinbutton > button { background: transparent; border-radius: 16px; padding: 4px 10px; }
+.dc .try { background: @m_high; border-radius: 22px; padding: 16px 6px; font-weight: 600; }
+.dc .try:hover { background: @m_container; border-radius: 12px; }
+"""
+
+def oklch(l, c, h): # CSS colour; chroma is reduced until it fits into sRGB
+    while True:
+        a, b = c * math.cos(h), c * math.sin(h); L, M, S = (l + .3963377774 * a + .2158037573 * b) ** 3, (l - .1055613458 * a - .0638541728 * b) ** 3, (l - .0894841775 * a - 1.291485548 * b) ** 3
+        rgb = (4.0767416621 * L - 3.3077115913 * M + .2309699292 * S, -1.2684380046 * L + 2.6097574011 * M - .3413193965 * S, -.0041960863 * L - .7034186147 * M + 1.707614701 * S)
+        if all(-.0005 <= v <= 1.0005 for v in rgb) or c < .002: break
+        c *= .95
+    return "#" + "".join(f"{round(255 * (12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055)):02x}" for v in (min(1, max(0, v)) for v in rgb))
+def palette(color):
+    """All colours of the window, as one tonal family grown from the pointer's colour."""
+    q = Gdk.RGBA(); q.parse(color); r, g, b = (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in (q.red, q.green, q.blue))
+    L, M, S = (max(0, v) ** (1 / 3) for v in (.4122214708 * r + .5363325363 * g + .0514459929 * b, .2119034982 * r + .6806995451 * g + .1073969566 * b, .0883024619 * r + .2817188376 * g + .6299787005 * b))
+    a, b = 1.9779984951 * L - 2.428592205 * M + .4505937099 * S, .0259040371 * L + .7827717662 * M - .808675766 * S; h = math.atan2(b, a); k = min(1, math.hypot(a, b) / .1)
+    if k < .25: k = 0 # greys stay grey
+    return {n: oklch(l, c * k, h) for n, l, c in (("surface", .175, .016), ("low", .225, .022), ("high", .285, .028), ("highest", .335, .034), ("container", .40, .085), ("outline", .60, .035), ("on2", .80, .028), ("on", .94, .012), ("primary", .82, .115), ("onprimary", .27, .08))}
+
+def running(): return subprocess.run(["systemctl", "--user", "-q", "is-active", "twirl.service"]).returncode == 0
+def is_mouse(path): # has a left button and a horizontal axis
+    try:
+        caps = f"/sys/class/input/{os.path.basename(path)}/device/capabilities/"
+        key, rel = open(caps + "key").read().split()[::-1], int(open(caps + "rel").read().split()[-1], 16)
+        return len(key) > 4 and int(key[4], 16) >> 16 & 1 and rel & 1
+    except (OSError, ValueError): return False
+def mouse_ok(): return any(is_mouse(p) and os.access(p, os.R_OK) for p in glob.glob("/dev/input/event*"))
+
+FX = [("splash", "Spritzer", "Splash"), ("ring", "Ringe", "Rings"), ("stars", "Sterne", "Stars"), ("hearts", "Herzen", "Hearts"), ("confetti", "Konfetti", "Confetti"), ("bubbles", "Blasen", "Bubbles"),
+      ("pixels", "Pixel", "Pixels"), ("rays", "Strahlen", "Rays"), ("wave", "Welle", "Wave"), ("squash", "Nur eindrücken", "Squash only")]
+ACTIONS = [("idle", "Ruhe", "Idle"), ("walk", "Gehen", "Walk"), ("run", "Rennen", "Run"), ("left", "Linksklick", "Left click"), ("right", "Rechtsklick", "Right click"), ("middle", "Mittelklick", "Middle click"),
+           ("scroll", "Scrollen", "Scroll"), ("link", "Über Links", "Over links"), ("sleep", "Schlafen", "Sleep"), ("shake", "Schütteln", "Shake")]
+GUESS = {"idle": r"idle|stand|survey|breath", "walk": r"walk", "run": r"run|gallop|sprint", "left": r"left|(click|paw|swat).*(_l|1)$", "right": r"right|(click|paw|swat).*(_r|2)$", "middle": r"both|middle|double|clap",
+         "scroll": r"scroll|spin", "link": r"point|reach|wave", "sleep": r"sleep|rest|nap|lie|lying", "shake": r"shak|dizz|stun"}
+
+def read_conf(d):
+    c = {}
+    try:
+        for line in open(os.path.join(d, "cursor.conf")):
+            k, sep, v = line.rstrip("\n").partition("=")
+            if sep: c[k] = v
+    except OSError: pass
+    return c
+def write_conf(d, c):
+    tmp = os.path.join(d, "cursor.conf.tmp")
+    with open(tmp, "w") as f: f.writelines(f"{k}={str(v).replace(chr(10), ' ')}\n" for k, v in c.items() if v != "")
+    os.replace(tmp, os.path.join(d, "cursor.conf"))
+def packs():
+    return [(n, read_conf(os.path.join(CURSORS, n))) for n in sorted(os.listdir(CURSORS)) if os.path.isfile(os.path.join(CURSORS, n, "cursor.conf"))] if os.path.isdir(CURSORS) else []
+def inspect(path): # ([animations], [bones]); raises ValueError with the reason
+    p = subprocess.run([PROG, "--inspect", path], capture_output=True, text=True, errors="replace", timeout=20)
+    if p.returncode: raise ValueError(p.stderr.strip() or T("Datei nicht lesbar", "unreadable file"))
+    rows = [l.split("\t") for l in p.stdout.splitlines()]; bones = [x[1] for x in rows if x[0] == "bone"]
+    return [x[1] for x in rows if x[0] == "clip"], bones or [x[1] for x in rows if x[0] == "node"]
+def guess_bone(bones, side):
+    word, short = ("left", "l") if side == "left" else ("right", "r"); mine = [b for b in bones if re.search(word + rf"|(^|[_. -]){short}([_. -]|$)", b, re.I)]
+    for part in (r"upper.?arm", r"front.*(leg|paw)", r"fore.?leg", r"paw", r"arm", r"hand"):
+        for b in mine:
+            if re.search(part, b, re.I): return b
+    return ""
+def import_cursor(path):
+    """Copies a .glb, .png or .gif into the library, guesses sensible settings and returns the new id."""
+    name, ext = os.path.splitext(os.path.basename(path)); ext = ext.lower()
+    if ext not in (".glb", ".png", ".gif"): raise ValueError(T("Bitte eine .glb-, .png- oder .gif-Datei wählen. Andere 3D-Formate kann Blender als .glb exportieren.", "Please choose a .glb, .png or .gif file. Blender can export other 3D formats as .glb."))
+    if os.path.getsize(path) > 100 << 20: raise ValueError(T("Datei ist größer als 100 MB.", "File is larger than 100 MB."))
+    c = {"name": name[:40], "kind": "figure", "size": "46"}; clips = []; bones = []; frames = None
+    if ext == ".glb":
+        clips, bones = inspect(path); c["file"] = "model.glb"; c["swing"] = "70"
+        for a, rx in GUESS.items():
+            hit = next((x for x in clips if re.search(rx, x, re.I)), "")
+            if hit: c["anim." + a] = hit
+        if clips and "anim.idle" not in c: c["anim.idle"] = clips[0]
+        for side in ("left", "right"): c["bone." + side] = guess_bone(bones, side)
+    else:
+        c["file"] = "bild.png"; c["cols"] = c["rows"] = "1"
+        try:
+            if ext == ".gif":
+                it = GdkPixbuf.PixbufAnimation.new_from_file(path).get_iter(GLib.TimeVal()); t = GLib.TimeVal(); t.tv_sec = t.tv_usec = 0; frames = []; total = 0
+                an = GdkPixbuf.PixbufAnimation.new_from_file(path); it = an.get_iter(t)
+                while len(frames) < 64:
+                    frames.append(it.get_pixbuf().copy()); d = it.get_delay_time()
+                    if d < 0 or an.is_static_image(): break
+                    total += d; t.tv_sec, t.tv_usec = total // 1000, total % 1000 * 1000 + 500
+                    if not it.advance(t) or (len(frames) > 1 and it.get_pixbuf().get_pixels() == frames[0].get_pixels()): break
+                c["cols"] = str(len(frames)); c["fps"] = f"{min(60, max(1, len(frames) * 1000 / total)) if total else 12:.0f}"
+            else: GdkPixbuf.Pixbuf.new_from_file(path)
+        except GLib.Error as e: raise ValueError(e.message)
+        c["anim.idle"] = "0"
+    ident = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "zeiger"; n = ident; i = 2
+    while os.path.exists(os.path.join(CURSORS, n)): n = f"{ident}-{i}"; i += 1
+    d = os.path.join(CURSORS, n); os.makedirs(d)
+    if frames:
+        f = min(1, 256 / max(frames[0].get_width(), frames[0].get_height())); w, h = max(1, int(frames[0].get_width() * f)), max(1, int(frames[0].get_height() * f))
+        sheet = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, w * len(frames), h); sheet.fill(0)
+        for i, p in enumerate(frames): p.add_alpha(False, 0, 0, 0).scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR).copy_area(0, 0, w, h, sheet, i * w, 0)
+        sheet.savev(os.path.join(d, c["file"]), "png", [], [])
+    else: shutil.copyfile(path, os.path.join(d, c["file"]))
+    write_conf(d, c); return n
+def import_effect(path):
+    if not path.lower().endswith(".png"): raise ValueError(T("Eigene Klick-Effekte brauchen ein .png-Bild.", "Custom click effects need a .png picture."))
+    try: p = GdkPixbuf.Pixbuf.new_from_file_at_size(path, 128, 128)
+    except GLib.Error as e: raise ValueError(e.message)
+    os.makedirs(EFFECTS, exist_ok=True); n = re.sub(r"[^\w-]+", "-", os.path.splitext(os.path.basename(path))[0])[:40] + ".png"; p.savev(os.path.join(EFFECTS, n), "png", [], []); return n
+
+def lobes(n, a, turn=0): return lambda t: 1 - a + a * math.cos(n * (t - turn))
+def soft(p, turn=0, wide=1): return lambda t: (abs(math.cos(t - turn) / wide) ** p + abs(math.sin(t - turn)) ** p) ** (-1 / p) * .86 / wide ** .5
+SHAPES = [lobes(9, .05), soft(3.4), lobes(4, .11, math.pi / 4), soft(2.6, -.8, 1.3), lobes(6, .07), lobes(12, .035), soft(4, math.pi / 4), lobes(3, .07, -math.pi / 2), lobes(5, .08, -math.pi / 2), lobes(8, .06)]
+class Stage(Gtk.Widget):
+    """The chosen pointer on a soft shape; every pointer has its own and the shape morphs into the next."""
+    __gtype_name__ = "DcStage"
+    N = 180
+    def __init__(self):
+        super().__init__(height_request=228); self.tex = None; self.t = 1.0; self.start = 0; self.anim = 0; self.color = Gdk.RGBA(); self.old = self.new = self.sample(0)
+    def sample(self, i): return [SHAPES[i % len(SHAPES)](k * 2 * math.pi / self.N) for k in range(self.N)]
+    def radii(self): return [a + (b - a) * self.t for a, b in zip(self.old, self.new)]
+    def show(self, tex, i, replay):
+        self.tex = tex; new = self.sample(i)
+        if new != self.new:
+            self.old = self.radii(); self.new = new; self.t = 1.0
+            if replay and self.get_settings().get_property("gtk-enable-animations"):
+                self.t = 0.0; self.start = 0; self.anim = self.anim or self.add_tick_callback(self.advance)
+        self.queue_draw()
+    def advance(self, _w, clock): # a spring with a little overshoot
+        now = clock.get_frame_time(); self.start = self.start or now; x = (now - self.start) / 1e6; self.t = 1 - math.exp(-7 * x) * math.cos(11 * x); self.queue_draw()
+        if x < .9: return True
+        self.t = 1.0; self.anim = 0; return False
+    def do_snapshot(self, snap):
+        w, h = self.get_width(), self.get_height(); R = min(w, h) / 2 - 2; b = Gsk.PathBuilder.new(); turn = (1 - self.t) * .5
+        for k, q in enumerate(self.radii()):
+            a = k * 2 * math.pi / self.N + turn; (b.line_to if k else b.move_to)(w / 2 + R * q * math.cos(a), h / 2 + R * q * math.sin(a))
+        b.close(); snap.append_fill(b.to_path(), Gsk.FillRule.WINDING, self.color)
+        if self.tex: z = 168 * (.85 + .15 * self.t); r = Graphene.Rect(); r.init(w / 2 - z * .48, h / 2 - z * .46, z, z); snap.append_scaled_texture(self.tex, Gsk.ScalingFilter.TRILINEAR, r)
+class Logo(Gtk.Widget):
+    __gtype_name__ = "DcLogo"
+    def __init__(self, path, w): self.tex = Gdk.Texture.new_from_filename(path); super().__init__(width_request=w, height_request=round(w * self.tex.get_height() / self.tex.get_width()))
+    def do_snapshot(self, snap): r = Graphene.Rect(); r.init(0, 0, self.get_width(), self.get_height()); snap.append_scaled_texture(self.tex, Gsk.ScalingFilter.TRILINEAR, r)
+
+class Editor(Gtk.Window):
+    """Edits one user-added cursor: what it is and which animation or bone belongs to which action."""
+    def __init__(self, main, ident):
+        super().__init__(transient_for=main, modal=False, title=T("Eigener Zeiger", "Custom cursor"), default_width=460, resizable=False); self.add_css_class("dc")
+        self.main = main; self.ident = ident; self.dir = os.path.join(CURSORS, ident); self.c = read_conf(self.dir); self.timer = 0; model = self.c.get("file", "").endswith(".glb")
+        try: clips, bones = inspect(os.path.join(self.dir, self.c["file"])) if model else ([], [])
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError): clips, bones = [], []
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+        sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True, max_content_height=900); sc.set_child(box); self.set_child(sc)
+        k = main.card(box); e = Gtk.Entry(text=self.c.get("name", ident), hexpand=True); e.connect("changed", lambda w: self.put("name", w.get_text())); r = main.row("Name"); r.append(e); k.append(r)
+        self.pick(k, T("Art", "Type"), "kind", [("figure", T("Figur, folgt dem Punkt", "Figure, follows the dot")), ("pointer", T("Ersetzt den Zeiger", "Replaces the pointer"))])
+        self.num(k, T("Größe", "Size"), "size", 10, 110, 1, 46)
+        if model:
+            self.num(k, T("Vorne ist bei (Grad)", "Front is at (degrees)"), "turn", -180, 180, 15, 0); self.num(k, T("Tempo", "Speed"), "speed", .1, 5, .1, 1)
+            self.check(k, T("In Zeigerfarbe einfärben", "Tint with pointer color"), "tint", 0)
+            k = main.card(box); k.append(main.head(T("Animationen", "Animations")))
+            if clips:
+                for a, de, en in ACTIONS: self.pick(k, T(de, en), "anim." + a, [("", T("keine", "none"))] + [(x, x) for x in clips])
+            else: k.append(main.dim(T("Dieses Modell enthält keine Animationen.", "This model has no animations.")))
+            k = main.card(box); k.append(main.head(T("Tatzen oder Hände", "Paws or hands"))); k.append(main.dim(T("Dieser Knochen schwingt beim Klicken. Der Mittelklick bewegt beide.", "This bone swings on a click. The middle button moves both.")))
+            if bones:
+                for side, de, en in (("left", "Linke Maustaste", "Left button"), ("right", "Rechte Maustaste", "Right button")): self.pick(k, T(de, en), "bone." + side, [("", T("keiner", "none"))] + [(x, x) for x in bones])
+                self.num(k, T("Ausschlag (Grad)", "Swing (degrees)"), "swing", -180, 180, 5, 57)
+        else:
+            self.num(k, T("Bilder nebeneinander", "Frames per row"), "cols", 1, 256, 1, 1); self.num(k, T("Reihen untereinander", "Rows"), "rows", 1, 256, 1, 1); self.num(k, T("Bilder pro Sekunde", "Frames per second"), "fps", 1, 60, 1, 12)
+            self.check(k, T("Mit der Bewegung drehen", "Turn with the movement"), "rotate", 0); self.check(k, T("Nach links spiegeln", "Mirror when going left"), "flip", 1)
+            k = main.card(box); k.append(main.head(T("Reihe je Aktion", "Row per action"))); k.append(main.dim(T("Reihe 0 ist die oberste, −1 heißt: keine.", "Row 0 is the top one, −1 means none.")))
+            for a, de, en in ACTIONS: self.num(k, T(de, en), "anim." + a, -1, 255, 1, 0 if a == "idle" else -1)
+        b = Gtk.Button(label=T("In den Papierkorb", "Move to trash")); b.connect("clicked", self.on_delete); box.append(b)
+    def put(self, key, value):
+        self.c[key] = value
+        if not self.timer: self.timer = GLib.timeout_add(150, self.save)
+    def save(self):
+        self.timer = 0
+        if os.path.isdir(self.dir): write_conf(self.dir, {k: v for k, v in self.c.items() if not (k.startswith("anim.") and v == "-1")}); self.main.pack_changed()
+        return False
+    def pick(self, box, text, key, options):
+        r = self.main.row(text); keys = [o[0] for o in options]; d = Gtk.DropDown.new_from_strings([o[1] for o in options]); d.set_enable_search(len(options) > 12)
+        if len(options) > 12: d.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+        d.set_selected(keys.index(self.c.get(key, "")) if self.c.get(key, "") in keys else 0); d.connect("notify::selected", lambda w, _: self.put(key, keys[w.get_selected()])); r.append(d); box.append(r)
+    def num(self, box, text, key, lo, hi, step, default):
+        r = self.main.row(text); w = Gtk.SpinButton.new_with_range(lo, hi, step)
+        try: w.set_value(float(self.c.get(key, default)))
+        except ValueError: w.set_value(default)
+        w.connect("value-changed", lambda x: self.put(key, f"{x.get_value():g}")); r.append(w); box.append(r)
+    def check(self, box, text, key, default):
+        r = self.main.row(text); w = Gtk.Switch(active=self.c.get(key, str(default)) == "1", valign=Gtk.Align.CENTER); w.connect("notify::active", lambda x, _: self.put(key, "1" if x.get_active() else "0")); r.append(w); box.append(r)
+    def on_delete(self, b):
+        if self.timer: GLib.source_remove(self.timer); self.timer = 0
+        try: Gio.File.new_for_path(self.dir).trash(None)
+        except GLib.Error as e: b.set_label(e.message); return
+        self.close(); self.main.removed(self.ident)
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app, page=None):
+        super().__init__(application=app, title="Twirl", resizable=False)
+        self.add_css_class("dc"); self.c = load(); self.busy = False; self.pending = 0; self.pics = {}; self.tmp = tempfile.TemporaryDirectory(prefix="twirl-")
+        self.set_titlebar(Gtk.HeaderBar(title_widget=Gtk.Box())) # the name already stands in the sidebar
+        outer = Gtk.Box(width_request=900, height_request=760); self.set_child(outer); side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=284); side.add_css_class("side"); side.set_hexpand(False); outer.append(side)
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=0, margin_bottom=14, margin_start=20, margin_end=20, vexpand=True); side.append(inner)
+        title = Gtk.Label(label="Twirl", xalign=0); title.add_css_class("title"); inner.append(title)
+        self.stage = Stage(); self.stage.set_margin_top(12); inner.append(self.stage)
+        on = Gtk.Box(spacing=12, margin_top=14, margin_bottom=10); on.add_css_class("power"); self.state = Gtk.Label(xalign=0, hexpand=True); self.state.add_css_class("state"); on.append(self.state)
+        self.power = Gtk.Switch(active=running(), valign=Gtk.Align.CENTER); say = lambda *_: self.state.set_label(T("Zeiger ist an", "Pointer is on") if self.power.get_active() else T("Zeiger ist aus", "Pointer is off")); say()
+        self.power.connect("notify::active", self.on_power); self.power.connect("notify::active", say); self.power.update_property([Gtk.AccessibleProperty.LABEL], [T("Zeiger ein oder aus", "Pointer on or off")]); on.append(self.power); inner.append(on)
+        self.stack = Gtk.Stack(vhomogeneous=True, hexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120); self.nav = {}; first = None
+        for name, text in (("look", T("Aussehen", "Look")), ("move", T("Bewegung", "Motion")), ("react", T("Reaktionen", "Reactions")), ("system", "System")):
+            b = Gtk.ToggleButton(group=first); v = Gtk.Box(spacing=14); v.append(Gtk.Image.new_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(os.path.join(HERE, "data", "icons", name + "-symbolic.svg"))))); v.append(Gtk.Label(label=text, xalign=0)); b.set_child(v); b.add_css_class("nav"); first = first or b; self.nav[name] = b; inner.append(b)
+            b.connect("toggled", lambda w, x: w.get_active() and self.stack.get_child_by_name(x) and self.stack.set_visible_child_name(x), name)
+        self.stack.connect("notify::visible-child-name", lambda st, _: st.get_visible_child_name() in self.nav and not self.building and self.nav[st.get_visible_child_name()].set_active(True)); self.building = False
+        logo = Gtk.Button(halign=Gtk.Align.START, valign=Gtk.Align.END, vexpand=True, tooltip_text="whirlybyte.dev"); logo.set_child(Logo(os.path.join(HERE, "data", "brand", "whirlybyte.png"), 168)); logo.update_property([Gtk.AccessibleProperty.LABEL], [T("Eine App von whirlybyte", "An app by whirlybyte")]); logo.add_css_class("brand")
+        logo.connect("clicked", lambda _: Gtk.UriLauncher.new("https://whirlybyte.dev").launch(self, None, None)); inner.append(logo); outer.append(self.stack)
+        self.css = Gtk.CssProvider(); self.css.load_from_string(CSS + "".join(f".dc button.sw{i} {{ background: {c}; }}\n" for i, c in enumerate(COLORS)))
+        Gtk.StyleContext.add_provider_for_display(self.get_display(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY); drop.connect("drop", lambda _t, v, _x, _y: [self.take(f.get_path()) for f in v.get_files()] and True); self.add_controller(drop)
+        self.accent_css = Gtk.CssProvider(); Gtk.StyleContext.add_provider_for_display(self.get_display(), self.accent_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.build(); self.set_focus(self.nav["look"]); self.tick(); GLib.timeout_add_seconds(2, self.tick)
+
+    def accent(self):
+        pal = palette(self.c["color"]); self.accent_css.load_from_string("\n".join(f"@define-color m_{k} {v};" for k, v in pal.items())); self.stage.color.parse(pal["container"]); self.stage.queue_draw()
+    def build(self):
+        self.shown = None; self.pics = {}; page = self.stack.get_visible_child_name() or "look"; self.building = True
+        while (ch := self.stack.get_first_child()): self.stack.remove(ch)
+        def tab(name, label): b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); b.add_css_class("page"); sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER); sc.set_child(b); self.stack.add_titled(sc, name, label); return b
+        p = tab("look", T("Aussehen", "Look")); k = self.card(p); k.append(self.head(T("Form", "Shape")))
+        grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True); k.append(grid); first = None
+        tiles = [(key, T(de, en)) for key, de, en in LOOKS] + [("custom:" + n, c.get("name") or n) for n, c in packs()]
+        for i, (key, name) in enumerate(tiles):
+            b = Gtk.ToggleButton(active=self.c["style"] == key, group=first); first = first or b; l = Gtk.Label(label=name, ellipsize=3, max_width_chars=9)
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6); pic = Gtk.Image(pixel_size=60, halign=Gtk.Align.CENTER); pic.add_css_class("face"); self.pics[key.replace(":", "-", 1)] = pic; v.append(pic); v.append(l); b.set_child(v)
+            b.add_css_class("pick"); b.connect("toggled", lambda w, x: w.get_active() and (self.put("style", x), self.show_edit(), self.show_stage()), key); grid.attach(b, i % 6, i // 6, 1, 1)
+        add = Gtk.Button(); v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6); plus = Gtk.Label(label="+", halign=Gtk.Align.CENTER); plus.add_css_class("face"); plus.add_css_class("plus"); v.append(plus); v.append(Gtk.Label(label=T("Eigener", "Your own"))); add.set_child(v)
+        add.add_css_class("pick"); add.connect("clicked", self.on_add); grid.attach(add, len(tiles) % 6, len(tiles) // 6, 1, 1)
+        self.msg = self.dim(T("Eigene: 3D-Modell (.glb), Bild (.png) oder .gif, auch per Hineinziehen.", "Your own: 3D model (.glb), picture (.png) or .gif, drag and drop works too.")); k.append(self.msg)
+        self.edit = Gtk.Button(label=T("Diesen Zeiger bearbeiten …", "Edit this cursor …")); self.edit.connect("clicked", lambda _: Editor(self, self.c["style"][7:]).present()); k.append(self.edit); self.show_edit()
+        k = self.card(p); k.append(self.head(T("Farbe", "Color"))); row = Gtk.Box(spacing=12, margin_top=4, margin_bottom=4, margin_start=4); k.append(row); first = None
+        for i, col in enumerate(COLORS):
+            b = Gtk.ToggleButton(active=self.c["color"].lower() == col, group=first, valign=Gtk.Align.CENTER, tooltip_text=col); first = first or b
+            b.add_css_class("swatch"); b.add_css_class(f"sw{i}"); b.connect("toggled", lambda w, x: w.get_active() and self.put("color", x), col); row.append(b)
+        rgba = Gdk.RGBA(); rgba.parse(self.c["color"])
+        self.custom = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False), rgba=rgba, hexpand=True, halign=Gtk.Align.END, tooltip_text=T("Eigene Farbe", "Custom color"))
+        self.custom.connect("notify::rgba", self.on_custom); row.append(self.custom)
+        k.append(self.choice(T("Randfarbe", "Edge color"), "rim", [("auto", T("Automatisch", "Automatic")), ("light", T("Hell", "Light")), ("dark", T("Dunkel", "Dark"))]))
+        for a in ((T("Größe", "Size"), "scale", .6, 2.2), (T("Randstärke", "Edge width"), "rimwidth", 0, 2), (T("Schatten", "Shadow"), "shadow", 0, 2.5), (T("Glanz", "Shine"), "shine", 0, 2), (T("Deckkraft", "Opacity"), "opacity", .3, 1)): k.append(self.slider(*a))
+
+        p = tab("move", T("Bewegung", "Motion")); k = self.card(p); k.append(self.head(T("Drehen und Schwingen", "Turning and swinging")))
+        k.append(self.switch(T("In Bewegungsrichtung drehen", "Turn with the movement"), "turn")); k.append(self.switch(T("Richtung beim Anhalten behalten", "Keep direction when stopping"), "hold"))
+        for a in ((T("Drehtempo", "Turn speed"), "turnspeed", .2, 3), (T("Federung", "Bounce"), "bounce", 0, 1), (T("Körperlänge", "Body length"), "length", .6, 1.7)): k.append(self.slider(*a))
+        k.append(self.dim(T("Die Körperlänge wirkt bei Tropfen, Wasser, Gelee, Perlen und Kontur.", "Body length affects drop, water, jelly, beads and outline.")))
+        k = self.card(p); k.append(self.head(T("Schütteln", "Shaking"))); k.append(self.switch(T("Beim Schütteln groß werden", "Grow when shaken"), "shake"))
+        k.append(self.slider(T("Wie groß", "How big"), "shakesize", 1.5, 5)); k.append(self.slider(T("Empfindlich", "Sensitivity"), "shakesens", .4, 2.5)); k.append(self.dim(T("Figuren werden stattdessen schwindlig.", "Figures get dizzy instead.")))
+        k = self.card(p); k.append(self.head(T("Ruhe", "Rest"))); k.append(self.slider(T("Einschlafen", "Fall asleep"), "nap", 0, 60, 1, lambda v: T("nie", "never") if v < 1 else f"{v:.0f} s"))
+        k.append(self.switch(T("Figuren bewegen sich auch im Stillstand", "Figures also move while standing still"), "idle")); k.append(self.switch(T("Punkt zeigen, wenn ein Programm den Zeiger versteckt", "Show a dot when a program hides the pointer"), "dot"))
+
+        p = tab("react", T("Reaktionen", "Reactions")); k = self.card(p); k.append(self.head(T("Klicken", "Clicking"))); k.append(self.switch(T("Auf Klicks reagieren", "React to clicks"), "click"))
+        own = [("img:" + os.path.basename(f), os.path.basename(f)[:-4]) for f in sorted(glob.glob(os.path.join(glob.escape(EFFECTS), "*.png")))]; opts = [(x, T(de, en)) for x, de, en in FX] + own
+        for text, key in ((T("Linke Taste", "Left button"), "effect"), (T("Rechte Taste", "Right button"), "effect2"), (T("Mausrad-Klick", "Wheel click"), "effect3")): k.append(self.choice(text, key, opts))
+        b = Gtk.Button(label=T("Eigenes Effekt-Bild hinzufügen …", "Add your own effect picture …")); b.connect("clicked", self.on_add_effect); k.append(b); self.fxmsg = self.dim(""); self.fxmsg.set_visible(False); k.append(self.fxmsg)
+        for a in ((T("Eindrücken", "Squash"), "squash", 0, 2), (T("Reichweite", "Reach"), "fxsize", .4, 2), (T("Anzahl", "Amount"), "fxcount", .4, 2.5), (T("Dauer", "Duration"), "fxtime", .2, 1.2)): k.append(self.slider(*a))
+        k = self.card(p); k.append(self.head(T("Scrollen und Links", "Scrolling and links"))); k.append(self.switch(T("Auf Scrollen reagieren", "React to scrolling"), "scroll")); k.append(self.switch(T("Pfeile in Scrollrichtung", "Arrows in scroll direction"), "arrows"))
+        k.append(self.slider(T("Wippen", "Kick"), "scrollkick", 0, 2)); k.append(self.slider(T("Links", "Links"), "linkgrow", 0, 2))
+        self.access = self.card(p); self.note = self.dim(T("Für Klicks und Scrollen muss die Maus lesbar sein. Das gilt dann für alle deine Programme, Tastaturen bleiben gesperrt.",
+            "Clicks and scrolling need read access to the mouse. It then applies to all your programs; keyboards stay locked.")); self.access.append(self.note)
+        self.grant = Gtk.Button(label=T("Maus-Zugriff erlauben …", "Allow mouse access …")); self.grant.connect("clicked", self.on_access); self.access.append(self.grant)
+        k = self.card(p); k.append(self.head(T("Ausprobieren", "Try it"))); row = Gtk.Box(spacing=8, homogeneous=True); k.append(row)
+        for name, cur in (("Link", "pointer"), ("Text", "text"), ("Zoom", "zoom-in"), (T("Hilfe", "Help"), "help"), (T("Rand", "Edge"), "ew-resize"), (T("Laden", "Busy"), "wait")):
+            l = Gtk.Label(label=name); l.add_css_class("try"); l.set_cursor_from_name(cur); row.append(l)
+
+        p = tab("system", "System"); k = self.card(p); r = self.row(T("Beim Anmelden starten", "Start at login")); self.auto = Gtk.Switch(active=os.path.exists(AUTOSTART), valign=Gtk.Align.CENTER)
+        self.auto.connect("notify::active", self.on_auto); r.append(self.auto); k.append(r); k.append(self.dim(T("Not-Aus: Mod + Umschalt + Rücktaste", "Emergency off: Mod + Shift + Backspace")))
+        k = self.card(p); k.append(self.dim(T("Setzt Aussehen, Bewegung und Reaktionen auf die Anfangswerte.", "Resets look, motion and reactions to their defaults.")))
+        b = Gtk.Button(label=T("Alles zurücksetzen", "Reset everything")); b.connect("clicked", self.on_reset); k.append(b)
+        self.accent(); self.building = False; self.stack.set_visible_child_name(page); self.nav[page].set_active(True); self.previews()
+
+    def show_stage(self, replay=True):
+        try: self.stage.show(Gdk.Texture.new_from_filename(os.path.join(self.tmp.name, self.c["style"].replace(":", "-", 1) + ".png")), ([k for k, _, _ in LOOKS] + ["custom:" + n for n, _ in packs()]).index(self.c["style"]) if self.c["style"] in [k for k, _, _ in LOOKS] + ["custom:" + n for n, _ in packs()] else 0, replay)
+        except GLib.Error: pass # not drawn yet
+    def show_edit(self): self.edit.set_visible(self.c["style"].startswith("custom:"))
+    def ask(self, title, patterns, then):
+        f = Gtk.FileFilter(name=", ".join(patterns)); [f.add_pattern(x) for x in patterns]; fs = Gio.ListStore.new(Gtk.FileFilter); fs.append(f); d = Gtk.FileDialog(title=title, filters=fs)
+        def done(dlg, res):
+            try: then(dlg.open_finish(res).get_path())
+            except GLib.Error: pass # cancelled
+        d.open(self, None, done)
+    def on_add(self, _): self.ask(T("Eigenen Zeiger hinzufügen", "Add your own cursor"), ["*.glb", "*.png", "*.gif"], self.take)
+    def on_add_effect(self, _): self.ask(T("Effekt-Bild wählen", "Choose effect picture"), ["*.png"], self.take_effect)
+    def take(self, path):
+        if not path: return
+        try: n = import_cursor(path)
+        except (ValueError, OSError, subprocess.SubprocessError) as e: self.msg.set_label(T("Nicht hinzugefügt: ", "Not added: ") + str(e)); return
+        self.c["style"] = "custom:" + n; self.save(); self.build(); self.tick(); Editor(self, n).present()
+    def take_effect(self, path):
+        try: n = import_effect(path)
+        except (ValueError, OSError) as e: self.fxmsg.set_label(str(e)); self.fxmsg.set_visible(True); return
+        self.c["effect"] = "img:" + n; self.save(); self.build(); self.tick()
+    def pack_changed(self): self.c["revision"] = str(int(self.c["revision"] or 0) + 1); self.shown = None; self.save()
+    def removed(self, ident):
+        if self.c["style"] == "custom:" + ident: self.c["style"] = "drop"
+        self.save(); self.build(); self.tick()
+    def on_reset(self, _): self.c = {**DEFAULTS, "lang": self.c["lang"], "revision": self.c["revision"]}; self.save(); GLib.idle_add(lambda: (self.build(), self.tick()) and False)
+    def dim(self, text): l = Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=48); l.add_css_class("dim"); return l
+    def choice(self, text, key, options):
+        if len(options) <= 3:
+            r = self.row(text); g = Gtk.Box(spacing=2); first = None
+            for k, name in options:
+                b = Gtk.ToggleButton(label=name, active=self.c[key] == k, group=first); first = first or b; b.add_css_class("seg"); b.connect("toggled", lambda w, x: w.get_active() and self.put(key, x), k); g.append(b)
+            r.append(g); return r
+        r = self.row(text); keys = [o[0] for o in options]; d = Gtk.DropDown.new_from_strings([o[1] for o in options]); d.set_selected(keys.index(self.c[key]) if self.c[key] in keys else 0)
+        d.connect("notify::selected", lambda w, _: self.put(key, keys[w.get_selected()])); r.append(d); return r
+    def card(self, parent):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10); b.add_css_class("card"); parent.append(b); return b
+    def head(self, text): l = Gtk.Label(label=text, xalign=0); l.add_css_class("head"); return l
+    def row(self, text): r = Gtk.Box(spacing=12); r.append(Gtk.Label(label=text, xalign=0, hexpand=True)); return r
+    def switch(self, text, key):
+        r = self.row(text); s = Gtk.Switch(active=self.c[key] == "1", valign=Gtk.Align.CENTER)
+        s.connect("notify::active", lambda w, _: self.put(key, "1" if w.get_active() else "0")); r.append(s); return r
+    def slider(self, text, key, lo, hi, step=.05, fmt=None):
+        fmt = fmt or (lambda v: f"{v:.2f} s" if key == "fxtime" else f"{v * 100:.0f} %")
+        r = Gtk.Box(spacing=12); r.append(Gtk.Label(label=text, xalign=0, width_chars=11)); val = Gtk.Label(xalign=1, width_chars=6); val.add_css_class("dim")
+        s = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step)
+        try: s.set_value(float(self.c[key]))
+        except ValueError: s.set_value(float(DEFAULTS[key]))
+        s.set_hexpand(True); s.set_draw_value(False); val.set_label(fmt(s.get_value()))
+        s.connect("value-changed", lambda w: (val.set_label(fmt(w.get_value())), self.put(key, f"{w.get_value():.2f}"))); r.append(s); r.append(val); return r
+
+    def put(self, key, value):
+        self.c[key] = value
+        if key == "color": self.accent()
+        if not self.pending: self.pending = GLib.timeout_add(60, self.save) # bundle slider drags
+    def save(self):
+        self.pending = 0; os.makedirs(os.path.dirname(CONF), exist_ok=True)
+        with open(CONF + ".tmp", "w") as f: f.writelines(f"{k}={v}\n" for k, v in self.c.items())
+        os.replace(CONF + ".tmp", CONF); self.previews(); return False
+    def previews(self): # the program itself draws them, in the chosen colour
+        if self.c["color"] == getattr(self, "shown", None): return
+        self.shown = self.c["color"]; d = self.tmp.name
+        def done(q, res):
+            q.wait_finish(res)
+            for k, pic in self.pics.items():
+                try: pic.set_from_paintable(Gdk.Texture.new_from_filename(os.path.join(d, k + ".png")))
+                except GLib.Error: pass
+            self.show_stage(self.stage.tex is None)
+        run = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE); run.setenv("DC_PREVIEW_SCALE", "2", True)
+        try: run.spawnv([PROG, "--previews", d]).wait_async(None, done)
+        except GLib.Error: pass
+    def on_custom(self, w, _):
+        c = w.get_rgba(); self.put("color", "#%02x%02x%02x" % tuple(round(v * 255) for v in (c.red, c.green, c.blue)))
+    def on_power(self, w, _):
+        if not self.busy: Gio.Subprocess.new([CTL, "on" if w.get_active() else "off"], Gio.SubprocessFlags.NONE)
+        self.hold = 2
+    def on_access(self, _):
+        self.grant.set_sensitive(False)
+        try: p = Gio.Subprocess.new(["pkexec", os.path.join(HERE, "tools", "mouse-access.sh"), "install"], Gio.SubprocessFlags.NONE)
+        except GLib.Error as e: self.note.set_label(e.message); self.grant.set_sensitive(True); return
+        p.wait_async(None, lambda q, res: (q.wait_finish(res), self.granted(q.get_successful())))
+    def granted(self, ok):
+        self.grant.set_sensitive(True)
+        if not ok: self.note.set_label(T("Nicht eingerichtet: abgebrochen oder fehlgeschlagen.", "Not set up: cancelled or failed."))
+        GLib.timeout_add(700, lambda: self.tick() and False)
+    def on_auto(self, w, _):
+        if w.get_active():
+            os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
+            with open(AUTOSTART, "w") as f: f.write(f"[Desktop Entry]\nType=Application\nName=Twirl\nExec=\"{CTL}\" on\n")
+        elif os.path.exists(AUTOSTART): os.remove(AUTOSTART)
+    def tick(self):
+        self.access.set_visible(not mouse_ok())
+        self.hold = max(0, getattr(self, "hold", 0) - 1)
+        if not self.hold and self.power.get_active() != running(): self.busy = True; self.power.set_active(running()); self.busy = False
+        return True
+
+Gtk.Window.set_default_icon_name("twirl")
+
+class App(Gtk.Application):
+    def __init__(self): super().__init__(application_id="dev.whirlybyte.Twirl")
+    def do_activate(self): (self.get_active_window() or Window(self)).present()
+
+if __name__ == "__main__": sys.exit(App().run())

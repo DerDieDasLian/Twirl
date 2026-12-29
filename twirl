@@ -1,0 +1,24 @@
+#!/bin/sh
+# twirl on [options] | off | toggle | status
+here=$(dirname "$(readlink -f "$0")")
+conf=${NIRI_CURSOR_CONF:-$HOME/.config/niri/cfg/cursor.kdl}
+unit=twirl.service
+val() { sed -n "s/^[[:space:]]*$1[[:space:]]*\"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*$/\1/p" "$conf" | head -1; }
+restore() { rm -f "$XDG_RUNTIME_DIR/twirl.kdl"; niri msg action load-config-file; }
+case $1 in
+on) shift
+    systemctl --user stop $unit 2>/dev/null
+    theme=$(val xcursor-theme); size=$(val xcursor-size)
+    # "restore" runs after every exit, crash or watchdog kill. Exit status 75 = monitors changed, start again.
+    exec systemd-run --user --quiet --collect --unit=$unit --service-type=notify \
+        -p WatchdogSec=3 -p WatchdogSignal=SIGKILL -p TimeoutStopSec=1 \
+        -p RestartForceExitStatus=75 -p RestartSec=1 \
+        -p "ExecStopPost=$here/twirl restore" \
+        "$here/build/twirl" --hide --theme "${theme:-default}" --size "${size:-24}" "$@" ;;
+off) restore; systemctl --user stop $unit 2>/dev/null; restore ;; # pointer first, then the program
+restore) restore ;;
+settings) exec "$here/twirl-settings" ;;
+toggle) if systemctl --user -q is-active $unit; then "$0" off; else "$0" on; fi ;;
+status) systemctl --user status --no-pager $unit ;;
+*) echo "usage: $0 on [--mode drop|glass|jelly|beads|outline|3d|arrow|tilt|stretch] | off | toggle | settings | status"; exit 1 ;;
+esac
