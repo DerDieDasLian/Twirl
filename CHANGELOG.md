@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
+- **Clicks with several monitors:** the effect no longer appears on the wrong monitor when something moves there.
 - **License:** GPL-3.0 with an attribution term, see NOTICE.
 
 ## 0.1.0

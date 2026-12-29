@@ -862,6 +862,8 @@ static void set_shape(const struct spa_meta_cursor *c, size_t size) {
     if (getenv("DC_DEBUG")) printf("bitmap %ux%u\n", w, h);
 }
 static void check_layers(double every);
+// 1: the pointer is here, 0: on another monitor, 2: hidden here or in the very corner, so keep the place
+static int here(double x, double y, int w, int h, int last) { if (x == 0 && y == 0) return last ? 2 : 0; return x >= 0 && y >= 0 && (!w || x < w) && (!h || y < h); }
 static void on_process(void *d) {
     if (started) check_layers(.2);
     struct output *o = d; struct pw_buffer *b; int seen = 0;
@@ -871,7 +873,11 @@ static void on_process(void *d) {
             struct spa_meta_cursor *c = m->data; seen = 1; o->valid = spa_meta_cursor_is_valid(c);
             if (o->valid) {
                 double s = o->sw && o->lw ? (double)o->sw / o->lw : 1;
-                o->x = c->position.x / s; o->y = c->position.y / s; set_shape(c, m->size);
+                double x = c->position.x / s, y = c->position.y / s;
+                // niri calls the pointer valid on every monitor and says 0,0 where it is not; believing that draws clicks on the wrong one
+                int was = o->last, h = here(x, y, o->lw, o->lh, was);
+                if (!h) { o->valid = 0; if (getenv("DC_DEBUG")) printf("not on %s\n", o->name); }
+                else { if (h == 1) { o->x = x; o->y = y; } set_shape(c, m->size); }
             }
         }
         pw_stream_queue_buffer(o->stream, b);
@@ -1233,7 +1239,8 @@ static int clicktest(void) { // every effect, button and situation must put some
         for (int i = 0; i < 16; i++) if ((0xA500 | drag[k].id) >> (15 - i) & 1) d.px[((hy - 12) * w + hx - 12 + i) * 4 + 3] = 1;
         for (int y = 0; y < drag[k].h; y++) for (int x = 0; x < drag[k].w; x++) { int X = hx + drag[k].x + x, Y = hy + drag[k].y + y; if (X < w && Y < h) memset(d.px + (Y * w + X) * 4, 255, 4); }
         shape_id = -1; held[0] = drag[k].held; kind = K_ARROW; set_shape(&d.c, sizeof d); tests++; ok += kind != K_IMAGE; }
-    printf("drags: %d of %d clean\n", ok, tests); return bad || ok != tests;
+    int edge = here(3, 0, 1050, 1680, 0) == 1 && here(1049, 1679, 1050, 1680, 0) == 1 && !here(0, 0, 1050, 1680, 0) && here(0, 0, 1050, 1680, 1) == 2 && !here(1050, 5, 1050, 1680, 1) && !here(5, -1, 1050, 1680, 1);
+    printf("drags: %d of %d clean, monitors %s\n", ok, tests, edge ? "fine" : "WRONG"); return bad || ok != tests || !edge;
 }
 static int inspect(const char *file) { // lists animations and bones for the settings window
     char err[200] = ""; struct model *m = model_load(file, err, sizeof err); if (!m) { fprintf(stderr, "%s\n", err); return 1; }
