@@ -1,0 +1,8 @@
+# Changelog
+
+## 0.1.0
+
+- **First version:** ten pointers that turn, swing and react to clicks, scrolling and links, all adjustable in a settings window.
+- **Your own pointers:** 3D models with bones and animations, pictures and GIFs.
+- **Ten click effects** for each mouse button, plus your own pictures.
+- **Updates:** an installed Twirl updates itself from the GitHub releases.

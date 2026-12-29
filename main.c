@@ -56,6 +56,7 @@ enum { FX_NONE, FX_SPLASH, FX_RING, FX_STARS, FX_HEARTS, FX_CONFETTI, FX_BUBBLES
 static const char *fxnames[] = { "squash", "splash", "ring", "stars", "hearts", "confetti", "bubbles", "pixels", "rays", "wave" };
 static struct { int type; char file[200]; cairo_surface_t *img; } fxs[3] = { { FX_SPLASH, "", NULL }, { FX_SPLASH, "", NULL }, { FX_SPLASH, "", NULL } };
 static double fxlife(int b);
+struct output; static void ripple_end(struct output *o);
 struct buf { struct wl_buffer *wl; void *px; int busy; };
 struct output {
     struct output *next;
@@ -63,7 +64,7 @@ struct output {
     struct wl_output *wl; struct zxdg_output_v1 *xdg;
     struct wl_surface *surf; struct zwlr_layer_surface_v1 *layer; struct wl_callback *frame;
     struct wl_surface *oldsurf; struct zwlr_layer_surface_v1 *oldlayer; double raised; // being replaced, see overlay_raise()
-    struct buf bufs[NBUF]; int configured, visible, drawn;
+    struct buf bufs[NBUF]; int configured, visible, drawn; double frame_t;
     struct pw_stream *stream; struct spa_hook hook; uint32_t node; int sw;
     int valid, last; double x, y;            // latest pointer position, logical px
     double t, px, py, vx, vy;          // last rendered state and smoothed velocity
@@ -72,7 +73,7 @@ struct output {
     double sct; double yaw, yawv, pit, pitv; // 3D attitude
     double hand[2], handv[2]; int act; double act_t; // left/right paw, running one-shot action
     double pr, prv, sc, scv, scg; int scdir, schor;    // press, scroll
-    struct { double t, x, y; int b; } rip[6]; int nrip; // click ripples
+    struct { double t, x, y, asked, first; int b, shown; } rip[6]; int nrip; // click ripples
     double mix, mixv, lk, lkv, gr, grv, rx, ry, rvx, rvy; // shape cross-fade, lagging ring
     double ang, angv, str, strv, zoom, zoomv, nap, napv; int asleep;
     struct { double t, x, y; } trail[64]; int ntrail;
@@ -183,7 +184,7 @@ static int step(struct output *o, double t) {
     if (o->act) more = 1;
     spring(&o->pr, &o->prv, pr, 520, 24, dt); spring(&o->sc, &o->scv, 0, 260, 16, dt); if (t - o->sct > .05) o->scg = fmax(0, o->scg - dt / .45);
     for (int i = 0; i < o->nrip; i++) { double dx = o->rip[i].x - o->x, dy = o->rip[i].y - o->y, d = hypot(dx, dy), far = 150; if (d > far) { o->rip[i].x = o->x + dx / d * far; o->rip[i].y = o->y + dy / d * far; } } // on a leash: stays inside the overlay however fast the pointer leaves
-    while (o->nrip && t - o->rip[0].t > fxlife(o->rip[0].b)) memmove(o->rip, o->rip + 1, sizeof o->rip[0] * --o->nrip);
+    while (o->nrip && t - o->rip[0].t > fxlife(o->rip[0].b) + (o->rip[0].shown || !started ? 0 : 1)) ripple_end(o); // one that is not on the screen yet waits for its first picture
     if (o->nrip || o->scg > 0 || fabs(o->pr - pr) > .004 || fabs(o->prv) > .02 || fabs(o->sc) > .02 || fabs(o->scv) > .2) more = 1;
     double lk = kind == K_LINK, gr = kind == K_GRAB;
     spring(&o->lk, &o->lkv, lk, 380, 22, dt); spring(&o->gr, &o->grv, gr, 380, 22, dt);
@@ -594,10 +595,15 @@ static void frame_done(void *d, struct wl_callback *cb, uint32_t t) {
     struct output *o = d; wl_callback_destroy(cb); o->frame = NULL; render(o);
 }
 static const struct wl_callback_listener frame_l = { frame_done };
-static void buf_release(void *d, struct wl_buffer *b) { ((struct buf *)d)->busy = 0; }
+static void buf_release(void *d, struct wl_buffer *b) {
+    ((struct buf *)d)->busy = 0;
+    for (struct output *o = outputs; o; o = o->next) if (o->configured && !o->drawn && o->oldsurf) { // a fresh surface had no free buffer; it gets no frame events until it has one
+        if (o->frame) { wl_callback_destroy(o->frame); o->frame = NULL; } render(o); }
+}
 static const struct wl_buffer_listener buf_l = { buf_release };
 
 static void render(struct output *o) {
+    if (o->frame && now() - o->frame_t > .1) { wl_callback_destroy(o->frame); o->frame = NULL; } // the answer got lost, for example because the surface was not shown
     if (!o->configured || o->frame) return;
     int show = opt.mode == FLOW && kind != K_IMAGE ? kind != K_NONE && (o->valid || (o->last && kind == K_HIDDEN)) : o->valid && image;
     if (!show && !o->visible && o->drawn) return;
@@ -612,6 +618,7 @@ static void render(struct output *o) {
         if (show) {
             double x = o->x + opt.ox - SIZE / 2, y = o->y + opt.oy - SIZE / 2, fx = floor(x), fy = floor(y);
             zwlr_layer_surface_v1_set_margin(o->layer, (int)fy, 0, 0, (int)fx);
+            for (int i = 0; i < o->nrip; i++) if (!o->rip[i].shown++) { o->rip[i].first = now(); if (o->t) o->rip[i].t = o->t; } // the effect starts when it can be seen
             paint(cr, o, SIZE / 2 + x - fx, SIZE / 2 + y - fy);
         }
         cairo_destroy(cr); cairo_surface_flush(s); cairo_surface_destroy(s);
@@ -619,7 +626,7 @@ static void render(struct output *o) {
         b->busy = 1; o->drawn = 1; frames++;
     }
     o->visible = show; if (!busy && !((PET || opt.look == L_CUSTOM) && cfg.idle)) o->t = 0;
-    if (busy || !b) { o->frame = wl_surface_frame(o->surf); wl_callback_add_listener(o->frame, &frame_l, o); }
+    if (busy || !b) { o->frame = wl_surface_frame(o->surf); o->frame_t = now(); wl_callback_add_listener(o->frame, &frame_l, o); }
     wl_surface_commit(o->surf);
     if (o->oldsurf && b) { zwlr_layer_surface_v1_destroy(o->oldlayer); wl_surface_destroy(o->oldsurf); o->oldsurf = NULL; }
     wl_display_flush(dpy);
@@ -689,7 +696,7 @@ static const struct wl_registry_listener reg_l = { reg_add, reg_del };
 /* ---- pipewire: pointer position and shape ---- */
 static void on_param(void *d, uint32_t id, const struct spa_pod *p) {
     struct output *o = d; if (!p || id != SPA_PARAM_Format) return;
-    struct spa_video_info_raw i = { 0 }; spa_format_video_raw_parse(p, &i); o->sw = i.size.width;
+    struct spa_video_info_raw i = { 0 }; spa_format_video_raw_parse(p, &i); o->sw = i.size.width; if (getenv("DC_DEBUG")) printf("%s: picture layout %#llx\n", o->name, (unsigned long long)i.modifier);
     int dma = spa_pod_find_prop(p, NULL, SPA_FORMAT_VIDEO_modifier) != NULL;
     uint8_t b[1024]; struct spa_pod_builder B = SPA_POD_BUILDER_INIT(b, sizeof b); const struct spa_pod *ps[2];
     int head = sizeof(struct spa_meta_cursor) + sizeof(struct spa_meta_bitmap);
@@ -882,17 +889,46 @@ static void on_state(void *d, enum pw_stream_state a, enum pw_stream_state s, co
 }
 static const struct pw_stream_events stream_ev = { PW_VERSION_STREAM_EVENTS, .state_changed = on_state, .param_changed = on_param, .process = on_process };
 
+/* Which picture layouts the compositor can draw into depends on the graphics card, so take its own list.
+   Offering others makes every frame fail there and floods the system log. */
+static int64_t mods[128]; static int nmods;
+static void on_node_param(void *d, int seq, uint32_t id, uint32_t index, uint32_t next, const struct spa_pod *p) {
+    const struct spa_pod_prop *m = p && id == SPA_PARAM_EnumFormat ? spa_pod_find_prop(p, NULL, SPA_FORMAT_VIDEO_modifier) : NULL; if (!m) return;
+    uint32_t n, choice; const struct spa_pod *v = spa_pod_get_values(&m->value, &n, &choice); if (SPA_POD_TYPE(v) != SPA_TYPE_Long) return;
+    const int64_t *x = SPA_POD_BODY(v);
+    for (uint32_t i = 0; i < n; i++) { int known = 0; for (int k = 0; k < nmods; k++) known |= mods[k] == x[i]; if (!known && nmods < 128) mods[nmods++] = x[i]; }
+}
+static const struct pw_node_events node_ev = { PW_VERSION_NODE_EVENTS, .param = on_node_param };
+static int synced; static void on_core_done(void *d, uint32_t id, int seq) { if (id == PW_ID_CORE) synced = 1; }
+static const struct pw_core_events core_ev = { PW_VERSION_CORE_EVENTS, .done = on_core_done };
+static void ask_layouts(uint32_t node) {
+    struct pw_loop *l = pw_main_loop_get_loop(loop); struct pw_context *cx = pw_context_new(l, NULL, 0); struct pw_core *co = cx ? pw_context_connect(cx, NULL, 0) : NULL;
+    struct pw_registry *rg = co ? pw_core_get_registry(co, PW_VERSION_REGISTRY, 0) : NULL; struct pw_proxy *nd = rg ? pw_registry_bind(rg, node, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0) : NULL;
+    if (nd) {
+        struct spa_hook a = { 0 }, b = { 0 }; pw_core_add_listener(co, &a, &core_ev, NULL); pw_node_add_listener((struct pw_node *)nd, &b, &node_ev, NULL);
+        pw_node_enum_params((struct pw_node *)nd, 0, SPA_PARAM_EnumFormat, 0, 64, NULL); synced = 0; pw_core_sync(co, PW_ID_CORE, 0);
+        pw_loop_enter(l); for (double end = now() + 1; !synced && now() < end;) pw_loop_iterate(l, 50); pw_loop_leave(l);
+        spa_hook_remove(&b); spa_hook_remove(&a); pw_proxy_destroy(nd);
+    }
+    if (rg) pw_proxy_destroy((struct pw_proxy *)rg);
+    if (co) pw_core_disconnect(co);
+    if (cx) pw_context_destroy(cx);
+    if (getenv("DC_DEBUG")) printf("picture layouts: %d\n", nmods);
+}
 static void stream_connect(struct output *o) {
+    if (!nmods) ask_layouts(o->node);
     o->stream = pw_stream_new_simple(pw_main_loop_get_loop(loop), "twirl",
         pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", NULL), &stream_ev, o);
-    uint8_t b[2048]; struct spa_pod_builder B = SPA_POD_BUILDER_INIT(b, sizeof b); const struct spa_pod *ps[2];
+    uint8_t b[4096]; struct spa_pod_builder B = SPA_POD_BUILDER_INIT(b, sizeof b); const struct spa_pod *ps[2];
     for (int dma = 0; dma < 2; dma++) {
         struct spa_pod_frame f, g; spa_pod_builder_push_object(&B, &f, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
         spa_pod_builder_add(&B, SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video), SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
             SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(3, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA), 0);
         if (dma) {
             spa_pod_builder_prop(&B, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY); spa_pod_builder_push_choice(&B, &g, SPA_CHOICE_Enum, 0);
-            spa_pod_builder_long(&B, 0); spa_pod_builder_long(&B, 0); spa_pod_builder_long(&B, 0x00ffffffffffffffLL); spa_pod_builder_pop(&B, &g);
+            static const int64_t common[] = { 0, 0x00ffffffffffffffLL }; const int64_t *x = nmods ? mods : common; int n = nmods ? nmods : 2;
+            spa_pod_builder_long(&B, x[0]); for (int i = 0; i < n; i++) spa_pod_builder_long(&B, x[i]); // the first one is the default
+            spa_pod_builder_pop(&B, &g);
         }
         spa_pod_builder_add(&B, SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1920, 1080), &SPA_RECTANGLE(1, 1), &SPA_RECTANGLE(16384, 16384)),
             SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&SPA_FRACTION(0, 1)),
@@ -934,10 +970,21 @@ static void poke(struct output *o) {
     o->asleep = 0; render(o);
     struct timespec ts = { (time_t)cfg.nap, (long)(fmod(cfg.nap, 1) * 1e9) }; /* 0 = never */ if (naptimer) pw_loop_update_timer(pw_main_loop_get_loop(loop), naptimer, &ts, NULL, false);
 }
+static double press_time = -9; static struct spa_source *clicktimer; static int clickstep;
+static void check_layers(double every);
+static void on_click_timer(void *d, uint64_t n) { // what a click opens may cover the pointer: look a few times right after it
+    for (struct output *o = outputs; o; o = o->next) if (o->nrip) render(o);
+    check_layers(.02); if (++clickstep < 8) { struct timespec ts = { 0, 40000000 }; pw_loop_update_timer(pw_main_loop_get_loop(loop), clicktimer, &ts, NULL, false); }
+}
+static void ripple_end(struct output *o) { // drop the oldest ripple; TWIRL_DEBUG tells how much of it was really on screen
+    if (getenv("DC_DEBUG")) printf("click %d: %d frames, first after %.0f ms, kind %d valid %d visible %d\n", o->rip[0].b, o->rip[0].shown, o->rip[0].shown ? (o->rip[0].first - o->rip[0].asked) * 1000 : -1., kind, o->valid, o->visible), fflush(stdout);
+    memmove(o->rip, o->rip + 1, sizeof o->rip[0] * --o->nrip);
+}
 static void button(struct output *o, int b, int down, double t) {
     held[b] = down; if (!cfg.click || !down) return;
-    if (o->nrip == 6) memmove(o->rip, o->rip + 1, sizeof o->rip[0] * --o->nrip);
-    o->rip[o->nrip].t = t; o->rip[o->nrip].x = o->x; o->rip[o->nrip].y = o->y; o->rip[o->nrip++].b = b; o->prv += 9;
+    if (getenv("DC_DEBUG")) printf("press %d on %s: kind %d valid %d visible %d configured %d waiting %d\n", b, o->name, kind, o->valid, o->visible, o->configured, o->frame != NULL);
+    if (o->nrip == 6) ripple_end(o);
+    o->rip[o->nrip].t = t; o->rip[o->nrip].x = o->x; o->rip[o->nrip].y = o->y; o->rip[o->nrip].asked = t; o->rip[o->nrip].shown = 0; o->rip[o->nrip++].b = b; o->prv += 9;
     if (b != 1) o->handv[0] += 11;
     if (b != 0) o->handv[1] += 11;
     if (pack.clip[A_LEFT + b] >= 0 && opt.look == L_CUSTOM) { o->act = A_LEFT + b; o->act_t = t; }
@@ -956,11 +1003,12 @@ static void on_input(void *d, int fd, uint32_t mask) {
     struct input_event e[32]; ssize_t n = read(fd, e, sizeof e); int hit = 0;
     if (n <= 0 && !(n < 0 && errno == EAGAIN)) { int i = (int)(intptr_t)d; pw_loop_destroy_source(pw_main_loop_get_loop(loop), devs[i]); devs[i] = NULL; memset(held, 0, sizeof held); return; }
     struct output *o = outputs; while (o && !o->last) o = o->next;
+    if (getenv("DC_DEBUG")) for (int i = 0; i < (int)(n / (ssize_t)sizeof *e); i++) if (e[i].type == EV_KEY && e[i].value == 1) printf("read %ld.%06ld button %d, pointer %s, effects %s\n", (long)e[i].input_event_sec, (long)e[i].input_event_usec, e[i].code - BTN_LEFT, o ? "known" : "unknown", cfg.click ? "on" : "off");
     for (int i = 0; o && i < (int)(n / (ssize_t)sizeof *e); i++) {
-        if (e[i].type == EV_KEY && e[i].code >= BTN_LEFT && e[i].code <= BTN_MIDDLE && e[i].value < 2) { button(o, e[i].code - BTN_LEFT, e[i].value, now()); hit = 1; }
+        if (e[i].type == EV_KEY && e[i].code >= BTN_LEFT && e[i].code <= BTN_MIDDLE && e[i].value < 2) { button(o, e[i].code - BTN_LEFT, e[i].value, now()); hit = 1; if (e[i].value && clicktimer) { struct timespec ts = { 0, 40000000 }; press_time = now(); clickstep = 0; pw_loop_update_timer(pw_main_loop_get_loop(loop), clicktimer, &ts, NULL, false); } }
         else if (e[i].type == EV_REL && (e[i].code == REL_WHEEL || e[i].code == REL_HWHEEL)) { wheel(o, e[i].value, e[i].code == REL_HWHEEL); hit = 1; }
     }
-    if (hit && o->visible) poke(o);
+    if (hit) poke(o);
 }
 #define BIT(a, b) ((a)[(b) / 8] >> ((b) % 8) & 1)
 // Opens mice we may read. Anything with letter keys is refused, and the kernel only sends us buttons and wheel.
@@ -1033,7 +1081,7 @@ static void on_layers(void *d, int fd, uint32_t mask) {
         for (struct output *o = outputs; o; o = o->next) {
             char want[96]; snprintf(want, sizeof want, "\"output\":\"%s\"", o->name); int ours = 0, above = 0;
             for (int i = 1; e[0] && e[i]; i++) if (strstr(e[i], want) && strstr(e[i], "\"layer\":\"Overlay\"")) { if (g_str_has_prefix(e[i], "twirl\"")) { ours = 1; above = 0; } else above = 1; }
-            if (ours && above && now() - o->raised > .5) { if (getenv("DC_DEBUG")) printf("raising on %s\n", o->name); overlay_raise(o); }
+            if (ours && above && now() - o->raised > (now() - press_time < .5 ? .15 : .5)) { if (getenv("DC_DEBUG")) printf("raising on %s\n", o->name); overlay_raise(o); }
         }
         g_strfreev(e); g_string_erase(acc, 0, nl - acc->str + 1);
     }
@@ -1128,6 +1176,19 @@ static int previews(const char *dir) {
     if (d) g_dir_close(d);
     return !ok;
 }
+static int demo(const char *dir) { // the moving picture in the README: every pointer flies an eight, stops and clicks; frames as DIR/000.png
+    static const double hue[10][3] = { { .93, .37, .65 }, { .18, .48, .96 }, { .55, .36, .96 }, { .96, .62, .12 }, { .10, .70, .55 }, { .22, .68, .95 }, { .94, .30, .30 }, { .95, .40, .60 }, { .30, .45, .95 }, { .96, .96, .98 } };
+    enum { CW = 176, CH = 176, FR = 120 }; struct output o[10] = { 0 }; cfg.scale = 1.5; kind = K_ARROW; opt.mode = FLOW;
+    for (int f = -FR; f < FR; f++) { // the first round only warms up, so that the loop closes
+        cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 5 * CW, 2 * CH); cairo_t *cr = cairo_create(s); cairo_set_source_rgb(cr, .075, .08, .10); cairo_paint(cr);
+        for (int i = 0; i < 10; i++) { double m = fmin((f + FR) % FR / 80., 1), e = m * m * (3 - 2 * m) * 2 * M_PI, t = 100 + f / 30.;
+            opt.look = i; memcpy(cfg.c, hue[i], sizeof cfg.c); fxs[0].type = 1 + i % 9; o[i].x = 46 * sin(e); o[i].y = 30 * sin(2 * e); int q = (f + FR) % FR; if (q == 88 || q == 94) button(&o[i], 0, q == 88, t);
+            for (int k = 1; k <= 2; k++) step(&o[i], t + k / 60.);
+            o[i].visible = 1; if (f < 0) continue;
+            cairo_save(cr); cairo_rectangle(cr, i % 5 * CW, i / 5 * CH, CW, CH); cairo_clip(cr); paint(cr, &o[i], (i % 5 + .5) * CW - 12 + o[i].x, (i / 5 + .5) * CH - 14 + o[i].y); cairo_restore(cr); }
+        cairo_destroy(cr); char p[600]; snprintf(p, sizeof p, "%s/%03d.png", dir, f); if (f >= 0 && cairo_surface_write_to_png(s, p)) return 1; cairo_surface_destroy(s); }
+    return 0;
+}
 static int film(const char *file) { // contact sheet of the configured cursor: run, stop, link, left/right/middle click, sleep
     enum { N = 24, C = 170 }; cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 8 * C, 3 * C); cairo_t *cr = cairo_create(s); struct output o = { 0 }; cfg.scale = 1; kind = K_ARROW; double x = 0, y = 0, ms = 0;
     for (int f = 0; f < 480; f++) { double t = f / 60., a = f / 120. * M_PI * 2; if (f < 120) { x += 9 * cos(a); y += 9 * sin(a); }
@@ -1153,16 +1214,16 @@ static int cliptest(void) { // nothing may be cut off, neither by the raster win
     return bad != 0;
 }
 static int clicktest(void) { // every effect, button and situation must put something on the screen; dragged pictures must not become the pointer
-    static const char *state[] = { "still", "asleep", "hidden", "own image", "fast move", "scaled" }; enum { W = SIZE }; int bad = 0, all = 0; double scale = cfg.scale; opt.mode = FLOW; opt.look = L_DROP; cfg.click = 1;
+    static const char *state[] = { "still", "asleep", "hidden", "own image", "fast move", "scaled" }; enum { W = SIZE, STATES = 6 + K_HIDDEN - K_LINK }; int bad = 0, all = 0; double scale = cfg.scale; opt.mode = FLOW; opt.look = L_DROP; cfg.click = 1;
     cairo_surface_t *s[2]; for (int i = 0; i < 2; i++) s[i] = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, W);
     cairo_surface_t *pic = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 24, 24);
-    for (int fx = 1; fx < FX_IMAGE; fx++) for (int b = 0; b < 3; b++) for (int st = 0; st < 6; st++) {
-        for (int v = 0; v < 2; v++) { struct output o = { 0 }; double x = 500, t = 100; memset(held, 0, sizeof held); fxs[b].type = fx; cfg.scale = st == 5 ? 2.2 : scale; kind = st == 2 ? K_HIDDEN : st == 3 ? K_IMAGE : K_ARROW; image = st == 3 ? pic : NULL; o.x = x; o.y = 500;
+    for (int fx = 1; fx < FX_IMAGE; fx++) for (int b = 0; b < 3; b++) for (int st = 0; st < STATES; st++) { // from 6 on: every other pointer shape
+        for (int v = 0; v < 2; v++) { struct output o = { 0 }; double x = 500, t = 100; memset(held, 0, sizeof held); fxs[b].type = fx; cfg.scale = st == 5 ? 2.2 : scale; kind = st == 2 ? K_HIDDEN : st == 3 ? K_IMAGE : st > 5 ? (enum kind)(K_LINK + st - 6) : K_ARROW; image = st == 3 ? pic : NULL; o.x = x; o.y = 500;
             for (int f = 0; f < 60; f++) { step(&o, t += 1 / 60.); o.visible = 1; } o.asleep = st == 1; fxs[b].type = v ? fx : FX_NONE; button(&o, b, 1, t); button(&o, b, 0, t);
             for (int f = 0; f < 14; f++) { if (st == 4) o.x += 60; step(&o, t += 1 / 60.); }
             cairo_t *cr = cairo_create(s[v]); cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR); cairo_paint(cr); cairo_set_operator(cr, CAIRO_OPERATOR_OVER); paint(cr, &o, W / 2, W / 2); cairo_destroy(cr); cairo_surface_flush(s[v]); }
         int n = 0; for (int i = 0; i < W * W; i++) { uint32_t p = ((uint32_t *)cairo_image_surface_get_data(s[0]))[i], q = ((uint32_t *)cairo_image_surface_get_data(s[1]))[i]; n += abs((int)(p >> 24) - (int)(q >> 24)) > 40; }
-        all++; if (n < 40) { bad++; printf("%-9s button %d %-9s only %d pixels\n", fxnames[fx], b, state[st], n); } }
+        all++; if (n < 40) { bad++; printf("%-9s button %d %-9s only %d pixels\n", fxnames[fx], b, st < 6 ? state[st] : "shape", n); } }
     printf("clicks: %d of %d visible\n", all - bad, all); image = NULL; load_names();
     static struct { struct spa_meta_cursor c; struct spa_meta_bitmap m; uint8_t px[400 * 200 * 4]; } d; int ok = 0, tests = 0; // shape, icon left/top relative to the hotspot, size
     static const struct { int id, x, y, w, h, held; } drag[] = { { 0, 12, 12, 260, 28, 1 }, { 0, -8, 4, 260, 28, 1 }, { 1, -8, 4, 90, 90, 1 }, { 0, -20, -20, 260, 40, 1 }, { 0, -20, -20, 90, 90, 1 }, { 0, -20, -20, 260, 40, 0 } };
@@ -1229,7 +1290,9 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
         if (!strcmp(a, "--mode")) { if (!set_look(v)) opt.mode = !strcmp(v, "stretch") ? STRETCH : !strcmp(v, "none") ? NONE : TILT; i++; }
+        else if (!strcmp(a, "--version")) { puts("twirl " VERSION); return 0; }
         else if (!strcmp(a, "--film")) return film(v);
+        else if (!strcmp(a, "--demo")) return demo(v);
         else if (!strcmp(a, "--matchtest")) return matchtest(v);
         else if (!strcmp(a, "--clicktest")) return clicktest();
         else if (!strcmp(a, "--cliptest")) return cliptest();
@@ -1256,7 +1319,7 @@ int main(int argc, char **argv) {
     wl_display_roundtrip(dpy);
     pw_init(NULL, NULL); loop = pw_main_loop_new(NULL); struct pw_loop *l = pw_main_loop_get_loop(loop);
     for (struct output *o = outputs; o; o = o->next) { overlay_create(o); printf("%s %dx%d\n", o->name, o->lw, o->lh); }
-    naptimer = pw_loop_add_timer(l, on_nap, NULL); idletimer = pw_loop_add_timer(l, on_idle, NULL);
+    naptimer = pw_loop_add_timer(l, on_nap, NULL); clicktimer = pw_loop_add_timer(l, on_click_timer, NULL); idletimer = pw_loop_add_timer(l, on_idle, NULL);
     wl_display_roundtrip(dpy); screencast_start();
     pw_loop_add_io(l, wl_display_get_fd(dpy), SPA_IO_IN | SPA_IO_ERR | SPA_IO_HUP, false, on_wl, NULL);
     pw_loop_add_signal(l, SIGINT, on_sig, NULL); pw_loop_add_signal(l, SIGTERM, on_sig, NULL);

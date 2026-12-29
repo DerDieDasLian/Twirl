@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/DerDieDasLian/Twirl/security/advisories/new
+    about: Please report it here in private, not in a public issue.
+  - name: Everything about Twirl
+    url: https://github.com/DerDieDasLian/Twirl#readme
+    about: Installing, settings, your own pointers and limits.

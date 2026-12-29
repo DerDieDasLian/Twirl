@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Settings window for twirl. Changes are written at once and picked up live."""
-import glob, math, os, re, shutil, subprocess, sys, tempfile, locale
+import glob, json, math, os, re, shutil, subprocess, sys, tempfile, locale
 import gi
 gi.require_version("Gtk", "4.0"); gi.require_version("Gdk", "4.0"); gi.require_version("GdkPixbuf", "2.0"); gi.require_version("Graphene", "1.0"); gi.require_version("Gsk", "4.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Graphene, Gsk, Gtk
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-CTL = os.path.join(HERE, "twirl")
+VERSION = open(os.path.join(HERE, "VERSION")).read().strip()
+LINK = os.path.expanduser("~/.local/lib/twirl/current"); INSTALLED = os.path.dirname(HERE) == os.path.dirname(os.path.realpath(LINK)) and os.path.islink(LINK) # else: started from the source folder
+CTL = os.path.join(LINK if INSTALLED else HERE, "twirl")
 CONF = os.path.join(GLib.get_user_config_dir(), "twirl", "config")
 PROG = os.path.join(HERE, "build", "twirl")
 DATA = os.path.join(GLib.get_user_data_dir(), "twirl"); CURSORS = os.path.join(DATA, "cursors"); EFFECTS = os.path.join(DATA, "effects")
 AUTOSTART = os.path.join(GLib.get_user_config_dir(), "autostart", "twirl.desktop")
-DEFAULTS = {"revision": "0", "style": "drop", "color": "#2f7bf6", "scale": "1.15", "bounce": "0.55", "length": "1.00", "rim": "auto", "rimwidth": "1.00", "shadow": "1.00", "opacity": "1.00", "shine": "1.00",
+DEFAULTS = {"revision": "0", "updates": "auto", "style": "drop", "color": "#2f7bf6", "scale": "1.15", "bounce": "0.55", "length": "1.00", "rim": "auto", "rimwidth": "1.00", "shadow": "1.00", "opacity": "1.00", "shine": "1.00",
             "turn": "1", "hold": "1", "turnspeed": "1.00", "shake": "1", "shakesize": "3.50", "shakesens": "1.00", "idle": "1", "nap": "6",
             "click": "1", "effect": "splash", "effect2": "splash", "effect3": "splash", "squash": "1.00", "fxsize": "1.00", "fxcount": "1.00", "fxtime": "0.45", "scroll": "1", "arrows": "1", "scrollkick": "1.00", "linkgrow": "1.00", "dot": "1", "lang": ""}
 LOOKS = [("drop", "Tropfen", "Drop"), ("glass", "Wasser", "Water"), ("jelly", "Gelee", "Jelly"), ("beads", "Perlen", "Beads"), ("outline", "Kontur", "Outline"), ("crystal", "Kristall", "Crystal"),
@@ -220,6 +222,14 @@ class Logo(Gtk.Widget):
     def __init__(self, path, w): self.tex = Gdk.Texture.new_from_filename(path); super().__init__(width_request=w, height_request=round(w * self.tex.get_height() / self.tex.get_width()))
     def do_snapshot(self, snap): r = Graphene.Rect(); r.init(0, 0, self.get_width(), self.get_height()); snap.append_scaled_texture(self.tex, Gsk.ScalingFilter.TRILINEAR, r)
 
+def calm_scroll(w):
+    """The wheel changes a value only after a click on it and until the pointer leaves; otherwise it scrolls the page."""
+    wheels = [c for c in w.observe_controllers() if isinstance(c, Gtk.EventControllerScroll)]; phases = [c.get_propagation_phase() for c in wheels]
+    def arm(on):
+        for c, phase in zip(wheels, phases): c.set_propagation_phase(phase if on else Gtk.PropagationPhase.NONE)
+    click = Gtk.GestureClick(propagation_phase=Gtk.PropagationPhase.CAPTURE); click.connect("pressed", lambda *_: arm(True)); w.add_controller(click)
+    move = Gtk.EventControllerMotion(); move.connect("leave", lambda _: arm(False)); w.add_controller(move); arm(False); return w
+
 class Editor(Gtk.Window):
     """Edits one user-added cursor: what it is and which animation or bone belongs to which action."""
     def __init__(self, main, ident):
@@ -261,7 +271,7 @@ class Editor(Gtk.Window):
         if len(options) > 12: d.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
         d.set_selected(keys.index(self.c.get(key, "")) if self.c.get(key, "") in keys else 0); d.connect("notify::selected", lambda w, _: self.put(key, keys[w.get_selected()])); r.append(d); box.append(r)
     def num(self, box, text, key, lo, hi, step, default):
-        r = self.main.row(text); w = Gtk.SpinButton.new_with_range(lo, hi, step)
+        r = self.main.row(text); w = calm_scroll(Gtk.SpinButton.new_with_range(lo, hi, step))
         try: w.set_value(float(self.c.get(key, default)))
         except ValueError: w.set_value(default)
         w.connect("value-changed", lambda x: self.put(key, f"{x.get_value():g}")); r.append(w); box.append(r)
@@ -350,6 +360,11 @@ class Window(Gtk.ApplicationWindow):
 
         p = tab("system", "System"); k = self.card(p); r = self.row(T("Beim Anmelden starten", "Start at login")); self.auto = Gtk.Switch(active=os.path.exists(AUTOSTART), valign=Gtk.Align.CENTER)
         self.auto.connect("notify::active", self.on_auto); r.append(self.auto); k.append(r); k.append(self.dim(T("Not-Aus: Mod + Umschalt + Rücktaste", "Emergency off: Mod + Shift + Backspace")))
+        k = self.card(p); k.append(self.head("Updates")); self.upnote = self.dim(f"Twirl {VERSION}")
+        if INSTALLED:
+            k.append(self.choice(T("Neue Versionen", "New versions"), "updates", [("auto", T("Automatisch", "Automatic")), ("ask", T("Nur melden", "Only tell me")), ("off", T("Aus", "Off"))])); k.append(self.upnote)
+            self.upbtn = Gtk.Button(label=T("Nach Updates suchen", "Check for updates")); self.upbtn.connect("clicked", self.on_update); k.append(self.upbtn); self.found = None; self.show_update(self.last_check())
+        else: self.upnote.set_label(T(f"Twirl {VERSION} läuft aus dem Quellcode-Ordner. Dort holst du Updates mit git pull und make.", f"Twirl {VERSION} runs from its source folder. Update it there with git pull and make.")); k.append(self.upnote)
         k = self.card(p); k.append(self.dim(T("Setzt Aussehen, Bewegung und Reaktionen auf die Anfangswerte.", "Resets look, motion and reactions to their defaults.")))
         b = Gtk.Button(label=T("Alles zurücksetzen", "Reset everything")); b.connect("clicked", self.on_reset); k.append(b)
         self.accent(); self.building = False; self.stack.set_visible_child_name(page); self.nav[page].set_active(True); self.previews()
@@ -379,7 +394,7 @@ class Window(Gtk.ApplicationWindow):
     def removed(self, ident):
         if self.c["style"] == "custom:" + ident: self.c["style"] = "drop"
         self.save(); self.build(); self.tick()
-    def on_reset(self, _): self.c = {**DEFAULTS, "lang": self.c["lang"], "revision": self.c["revision"]}; self.save(); GLib.idle_add(lambda: (self.build(), self.tick()) and False)
+    def on_reset(self, _): self.c = {**DEFAULTS, "lang": self.c["lang"], "updates": self.c["updates"], "revision": self.c["revision"]}; self.save(); GLib.idle_add(lambda: (self.build(), self.tick()) and False)
     def dim(self, text): l = Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=48); l.add_css_class("dim"); return l
     def choice(self, text, key, options):
         if len(options) <= 3:
@@ -399,7 +414,7 @@ class Window(Gtk.ApplicationWindow):
     def slider(self, text, key, lo, hi, step=.05, fmt=None):
         fmt = fmt or (lambda v: f"{v:.2f} s" if key == "fxtime" else f"{v * 100:.0f} %")
         r = Gtk.Box(spacing=12); r.append(Gtk.Label(label=text, xalign=0, width_chars=11)); val = Gtk.Label(xalign=1, width_chars=6); val.add_css_class("dim")
-        s = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step)
+        s = calm_scroll(Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step))
         try: s.set_value(float(self.c[key]))
         except ValueError: s.set_value(float(DEFAULTS[key]))
         s.set_hexpand(True); s.set_draw_value(False); val.set_label(fmt(s.get_value()))
@@ -444,6 +459,23 @@ class Window(Gtk.ApplicationWindow):
             os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
             with open(AUTOSTART, "w") as f: f.write(f"[Desktop Entry]\nType=Application\nName=Twirl\nExec=\"{CTL}\" on\n")
         elif os.path.exists(AUTOSTART): os.remove(AUTOSTART)
+    def last_check(self):
+        try: return json.load(open(os.path.join(GLib.get_user_cache_dir(), "twirl", "update.json")))
+        except (OSError, ValueError): return {}
+    def show_update(self, st):
+        new = st.get("newest"); self.found = new if st.get("available") and new != VERSION else None
+        if st.get("version") not in (None, VERSION): self.upnote.set_label(T(f"Twirl {st['version']} ist installiert. Öffne dieses Fenster neu, um es zu sehen.", f"Twirl {st['version']} is installed. Reopen this window to see it.")); return
+        self.upnote.set_label(T(f"Du hast Twirl {VERSION}. Version {new} ist da.", f"You have Twirl {VERSION}. Version {new} is out.") if self.found else T(f"Du hast Twirl {VERSION}, das ist die neueste Version.", f"You have Twirl {VERSION}, the newest version.") if new else f"Twirl {VERSION}")
+        self.upbtn.set_label(T(f"Version {new} installieren", f"Install version {new}") if self.found else T("Nach Updates suchen", "Check for updates"))
+    def on_update(self, b):
+        b.set_sensitive(False); self.upnote.set_label(T("Installiere …", "Installing …") if self.found else T("Suche …", "Checking …")); args = [CTL, "update"] + ([] if self.found else ["--check"])
+        def done(p, res):
+            b.set_sensitive(True)
+            try: _ok, _out, err = p.communicate_utf8_finish(res)
+            except GLib.Error as e: err = e.message
+            if p.get_successful(): self.show_update(self.last_check())
+            else: self.upnote.set_label(T("Hat nicht geklappt: ", "That did not work: ") + (err or "").strip().removeprefix("twirl: "))
+        Gio.Subprocess.new(args, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE).communicate_utf8_async(None, None, done)
     def tick(self):
         self.access.set_visible(not mouse_ok())
         self.hold = max(0, getattr(self, "hold", 0) - 1)

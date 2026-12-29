@@ -1,24 +1,30 @@
 #!/bin/sh
-# twirl on [options] | off | toggle | status
+# Starts and stops Twirl. "twirl" without arguments lists the commands.
 here=$(dirname "$(readlink -f "$0")")
-conf=${NIRI_CURSOR_CONF:-$HOME/.config/niri/cfg/cursor.kdl}
 unit=twirl.service
-val() { sed -n "s/^[[:space:]]*$1[[:space:]]*\"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*$/\1/p" "$conf" | head -1; }
+current=$HOME/.local/lib/twirl/current/twirl # the installed version; stays valid across updates
+# First match of a setting in the niri config, wherever it is kept
+val() { find -L ${NIRI_CURSOR_CONF:-"$HOME/.config/niri"} -name '*.kdl' -exec sed -n "s/^[[:space:]]*$1[[:space:]]*\"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*$/\1/p" {} + 2>/dev/null | head -1; }
 restore() { rm -f "$XDG_RUNTIME_DIR/twirl.kdl"; niri msg action load-config-file; }
 case $1 in
 on) shift
     systemctl --user stop $unit 2>/dev/null
     theme=$(val xcursor-theme); size=$(val xcursor-size)
     # "restore" runs after every exit, crash or watchdog kill. Exit status 75 = monitors changed, start again.
-    exec systemd-run --user --quiet --collect --unit=$unit --service-type=notify \
+    systemd-run --user --quiet --collect --unit=$unit --service-type=notify \
         -p WatchdogSec=3 -p WatchdogSignal=SIGKILL -p TimeoutStopSec=1 \
         -p RestartForceExitStatus=75 -p RestartSec=1 \
-        -p "ExecStopPost=$here/twirl restore" \
-        "$here/build/twirl" --hide --theme "${theme:-default}" --size "${size:-24}" "$@" ;;
-off) restore; systemctl --user stop $unit 2>/dev/null; restore ;; # pointer first, then the program
+        ${TWIRL_DEBUG:+-E DC_DEBUG=1 -p "StandardOutput=append:$XDG_RUNTIME_DIR/twirl.log"} -p "ExecStopPost=$here/twirl restore" \
+        "$here/build/twirl" --hide --theme "${theme:-default}" --size "${size:-24}" "$@" || exit 1
+    # Looks for updates while Twirl runs; the updater itself keeps to once a day and to the setting
+    if [ "$(readlink -f "$current")" = "$here/twirl" ] && ! systemctl --user -q is-active twirl-update.timer; then
+        systemd-run --user --quiet --collect --unit=twirl-update --on-active=2min --on-unit-active=6h "$current" update --auto; fi ;;
+off) restore; systemctl --user stop $unit 2>/dev/null; restore; systemctl --user stop twirl-update.timer 2>/dev/null; : ;; # pointer first, then the program
 restore) restore ;;
 settings) exec "$here/twirl-settings" ;;
 toggle) if systemctl --user -q is-active $unit; then "$0" off; else "$0" on; fi ;;
 status) systemctl --user status --no-pager $unit ;;
-*) echo "usage: $0 on [--mode drop|glass|jelly|beads|outline|3d|arrow|tilt|stretch] | off | toggle | settings | status"; exit 1 ;;
+update) shift; exec python3 "$here/tools/update.py" "$@" ;;
+version|--version) echo "twirl $(cat "$here/VERSION")" ;;
+*) echo "usage: twirl on [--mode drop|glass|jelly|beads|outline|3d|arrow|crystal|rocket|ghost|custom:NAME] | off | toggle | settings | update [--check] | status | version"; exit 1 ;;
 esac

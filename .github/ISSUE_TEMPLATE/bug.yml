@@ -1,0 +1,22 @@
+name: Bug report
+description: Something does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Twirl is a side project. I can only read and answer some of the issues, and it may take a long time. A pull request is the fastest way."
+  - type: textarea
+    id: what
+    attributes: { label: "What happened, and what did you expect?" }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: "Steps to reproduce" }
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes: { label: "Version of Twirl, distribution and niri", placeholder: "twirl version, niri --version" }
+    validations: { required: true }
+  - type: textarea
+    id: log
+    attributes: { label: "Log", description: "Run `TWIRL_DEBUG=1 twirl on`, repeat the problem, then paste the end of `$XDG_RUNTIME_DIR/twirl.log`. It lists pointer shapes, clicks and window numbers, but no titles, texts or keys.", render: text }
