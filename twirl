@@ -4,7 +4,7 @@ here=$(dirname "$(readlink -f "$0")")
 unit=twirl.service
 current=$HOME/.local/lib/twirl/current/twirl # the installed version; stays valid across updates
 # First match of a setting in the niri config, wherever it is kept
-val() { find -L ${NIRI_CURSOR_CONF:-"$HOME/.config/niri"} -name '*.kdl' -exec sed -n "s/^[[:space:]]*$1[[:space:]]*\"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*$/\1/p" {} + 2>/dev/null | head -1; }
+val() { find -L "${NIRI_CURSOR_CONF:-$HOME/.config/niri}" -name '*.kdl' -exec sed -n "s/^[[:space:]]*$1[[:space:]]*\"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*$/\1/p" {} + 2>/dev/null | head -1; }
 restore() { rm -f "$XDG_RUNTIME_DIR/twirl.kdl"; niri msg action load-config-file; }
 case $1 in
 on) shift

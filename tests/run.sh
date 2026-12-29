@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds Twirl and runs all tests in a temporary home folder. Your settings and your running pointer stay untouched.
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 make || exit 1
 base=${THEME:-/usr/share/icons/Adwaita}
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
