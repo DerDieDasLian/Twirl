@@ -9,7 +9,7 @@
 - **Ten pointers:** drop, water, jelly, beads, outline, crystal, 3D arrow, arrow, rocket and ghost.
 - **Your own pointers:** 3D models (`.glb`, with bones and animations), pictures (`.png`) and `.gif`.
 - **Ten click effects,** chosen separately for the left, right and middle button, plus your own `.png` as particles.
-- **Reacts to what you do:** it grows when you shake it, falls asleep when you stop, and shows arrows in the scroll direction.
+- **Reacts to what you do:** it grows when you shake it, stretches while you drag, falls asleep when you stop, and shows arrows in the scroll direction.
 - **A settings window** in English and German. Changes apply at once.
 - **A way back:** if Twirl crashes or hangs, your normal pointer returns by itself. `Mod+Shift+Backspace` switches it off at any time.
 

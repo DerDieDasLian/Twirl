@@ -42,7 +42,7 @@ static struct { enum mode mode; double ox, oy; int seconds; const char *dump; in
 enum kind { K_IMAGE, K_ARROW, K_LINK, K_TEXT, K_VTEXT, K_EW, K_NS, K_NWSE, K_NESW, K_MOVE, K_GRAB, K_NO, K_CROSS, K_BUSY, K_ZOOMIN, K_ZOOMOUT, K_HELP, K_COPY, K_MENU, K_ALIAS, K_PEN, K_HIDDEN, K_NONE };
 // User settings, see load_config().
 static struct { double scale, bounce, c[3], rim[3]; int click, scroll, shake, turn, hold, arrows, dot, idle, rimmode;
-    double turnspeed, length, squash, rimw, shadow, alpha, shine, shakesize, shakesens, nap, fxsize, fxcount, fxtime, scrollkick, linkgrow; } cfg = { 1, .5, { .08, .08, .10 }, { 1, 1, 1 }, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 3.5, 1, 6, 1, 1, .45, 1, 1 };
+    double turnspeed, length, squash, rimw, shadow, alpha, shine, shakesize, shakesens, nap, fxsize, fxcount, fxtime, scrollkick, linkgrow, pull; } cfg = { 1, .5, { .08, .08, .10 }, { 1, 1, 1 }, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 3.5, 1, 6, 1, 1, .45, 1, 1, 1 };
 #define REST 1.02 // default direction from the tip to the body, radians
 static const char *looks[] = { "drop", "glass", "jelly", "beads", "outline", "3d", "arrow", "crystal", "rocket", "ghost", "custom" };
 #define PET (opt.look == L_GHOST || (opt.look == L_CUSTOM && pack.follow)) // a figure that follows the pointer dot
@@ -72,6 +72,7 @@ struct output {
     double t, px, py, vx, vy;          // last rendered state and smoothed velocity
     enum kind kind, prev; double ha, hav, hta; struct { double x, y, vx, vy; } n[4]; // heading, chain of joints from tip to body
     int alive; double cx, cy, cvx, cvy, psi, psiv, psit, walk, walkv, phase, wag, wagv; // figure: position, facing, gait
+    int dragging; double dx, dy, pl, plv, pc, ps; // rubber stretch while dragging: start, amount, axis as cos/sin of the double angle
     double sct; double yaw, yawv, pit, pitv; // 3D attitude
     double hand[2], handv[2]; int act; double act_t; // left/right paw, running one-shot action
     double pr, prv, sc, scv, scg; int scdir, schor;    // press, scroll
@@ -160,7 +161,7 @@ static int pointer(enum kind k) { return k == K_ARROW || k == K_LINK || k == K_G
 // Advances the state; returns nonzero while still animating.
 static int step(struct output *o, double t) {
     double dt = o->t ? clamp(t - o->t, 0.001, 0.05) : 0.016;
-    if (!o->visible) { o->px = o->x; o->py = o->y; o->vx = o->vy = 0; o->ntrail = 0; o->rx = o->x; o->ry = o->y; o->rvx = o->rvy = 0; o->kind = o->prev = kind; o->mix = 1; }
+    if (!o->visible) { o->px = o->x; o->py = o->y; o->vx = o->vy = 0; o->ntrail = 0; o->rx = o->x; o->ry = o->y; o->rvx = o->rvy = 0; o->kind = o->prev = kind; o->mix = 1; o->dragging = 0; o->pl = o->plv = 0; }
     if (o->kind != kind) { int morph = pointer(o->kind) && pointer(kind); o->prev = o->kind; o->kind = kind; if (!morph) o->mix = o->mixv = 0; }
     double a = 1 - exp(-dt / 0.035);
     o->vx += a * ((o->x - o->px) / dt - o->vx); o->vy += a * ((o->y - o->py) / dt - o->vy);
@@ -180,7 +181,7 @@ static int step(struct output *o, double t) {
     double q = 28 - 16 * cfg.bounce; // attitude springs follow the bounce setting too
     spring(&o->yaw, &o->yawv, .6 * tanh(o->vx / 1500), 210, q, dt); spring(&o->pit, &o->pitv, .6 * tanh(o->vy / 1500), 210, q, dt);
     if ((opt.look == L_3D || opt.look >= L_CRYSTAL) && (fabs(o->yaw) + fabs(o->pit) > .004 || fabs(o->yawv) + fabs(o->pitv) > .02)) more = 1;
-    double pr = cfg.click && (held[0] || held[1] || held[2]);
+    double pr = (cfg.click && (held[0] || held[1] || held[2])) * (1 - .85 * clamp(o->pl / .12, 0, 1)); // being pulled long wins over being pressed
     for (int h = 0; h < 2; h++) { double tg = cfg.click && (held[h] || held[2]); spring(&o->hand[h], &o->handv[h], tg, 420, 21, dt); if (fabs(o->hand[h] - tg) > .004 || fabs(o->handv[h]) > .02) more = 1; }
     if (o->act && t - o->act_t > act_len(o->act)) o->act = 0;
     if (o->act) more = 1;
@@ -188,6 +189,14 @@ static int step(struct output *o, double t) {
     for (int i = 0; i < o->nrip; i++) { double dx = o->rip[i].x - o->x, dy = o->rip[i].y - o->y, d = hypot(dx, dy), far = 150; if (d > far) { o->rip[i].x = o->x + dx / d * far; o->rip[i].y = o->y + dy / d * far; } } // on a leash: stays inside the overlay however fast the pointer leaves
     while (o->nrip && t - o->rip[0].t > fxlife(o->rip[0].b) + (o->rip[0].shown || !started ? 0 : 1)) ripple_end(o); // one that is not on the screen yet waits for its first picture
     if (o->nrip || o->scg > 0 || fabs(o->pr - pr) > .004 || fabs(o->prv) > .02 || fabs(o->sc) > .02 || fabs(o->scv) > .2) more = 1;
+    int drag = cfg.pull > 0 && (kind == K_GRAB || ((pointer(kind) || kind == K_MOVE) && (held[0] || held[1] || held[2]))); double pull = 0; // not while selecting text
+    if (drag) {
+        if (!o->dragging) { o->dx = o->x; o->dy = o->y; }
+        double ax = o->dx - o->x, ay = o->dy - o->y, d = hypot(ax, ay), k = d > 6 ? .20 * tanh((d - 6) / 70) / d : 0, f = speed > 1 ? .17 * tanh(speed / 1300) / speed : 0; // towards the start, more when it goes fast
+        ax = ax * k - o->vx * f; ay = ay * k - o->vy * f; pull = hypot(ax, ay) * cfg.pull;
+        if (pull > .004) { double w = 1 - exp(-dt / .05), n = ax * ax + ay * ay; o->pc += w * ((ax * ax - ay * ay) / n - o->pc); o->ps += w * (2 * ax * ay / n - o->ps); }
+    }
+    o->dragging = drag; spring(&o->pl, &o->plv, pull, 230, 22 - 14 * cfg.bounce, dt); if (fabs(o->pl - pull) > .002 || fabs(o->plv) > .02) more = 1;
     double lk = kind == K_LINK, gr = kind == K_GRAB;
     spring(&o->lk, &o->lkv, lk, 380, 22, dt); spring(&o->gr, &o->grv, gr, 380, 22, dt);
     if (fabs(o->lk - lk) + fabs(o->gr - gr) > .004 || fabs(o->lkv) + fabs(o->grv) > .02) more = 1;
@@ -507,11 +516,15 @@ static int pack_load(const char *dir, char *err, size_t en) { // returns 0 and l
     if (pack.clip[A_IDLE] >= 0) { struct layer b = { pack.clip[A_IDLE], 0, 1 }; model_pose(pack.model, &b, 1, NULL, 0); }
     return 1;
 }
+static void rubber(cairo_t *cr, struct output *o, double x, double y) { // longer along the pull, slimmer across, around x,y
+    double s = clamp(o->pl, -.3, .8), a = .5 * atan2(o->ps, o->pc); if (fabs(s) < .002) return;
+    cairo_translate(cr, x, y); cairo_rotate(cr, a); cairo_scale(cr, 1 + s, 1 / sqrt(1 + s)); cairo_rotate(cr, -a); cairo_translate(cr, -x, -y);
+}
 static void figure(cairo_t *cr, struct output *o) {
     double ux = 1, uy = 0, n = clamp(o->nap, 0, 1), diz = clamp(o->zoom / 1.5, 0, 1), up = opt.look == L_GHOST ? 3 + 1.5 * (cfg.idle && !o->asleep ? sin(o->t * 2.2) : 0) + 2 * o->walk - 5 * n : 0; cairo_user_to_device_distance(cr, &ux, &uy);
     cairo_save(cr); cairo_translate(cr, o->cx - o->x, o->cy - o->y);
     for (int i = 0; i < 6; i++) { cairo_save(cr); cairo_scale(cr, (opt.look == L_GHOST ? 9 - up * .4 : packsize() * .24) + i * 1.5, (opt.look == L_GHOST ? 4.6 : packsize() * .1) + i * .9); cairo_new_path(cr); cairo_arc(cr, 0, 0, 1, 0, 7); cairo_restore(cr); cairo_set_source_rgba(cr, 0, 0, 0, .05 * cfg.shadow); cairo_fill(cr); }
-    cairo_translate(cr, 0, -up); if (opt.look == L_CUSTOM) custom(cr, o); else solid(cr, o, hypot(ux, uy));
+    cairo_translate(cr, 0, -up); rubber(cr, o, 0, -10); if (opt.look == L_CUSTOM) custom(cr, o); else solid(cr, o, hypot(ux, uy));
     double hx = 0, hy = opt.look == L_CUSTOM ? -packsize() * .8 : -22;
     if (diz > .1) for (int i = 0; i < 3; i++) { double a = o->t * 5 + i * 2.1, x = hx + 13 * cos(a), y = hy - 13 + 3.5 * sin(a); cairo_new_path(cr);
         for (int k = 0; k < 10; k++) { double q = k & 1 ? 1.4 : 3.4; cairo_line_to(cr, x + q * sin(k * M_PI / 5), y - q * cos(k * M_PI / 5)); }
@@ -565,12 +578,13 @@ static double extent(void) { // farthest any pointer reaches from its tip, in un
 static void paint_flow(cairo_t *cr, struct output *o) {
     cairo_scale(cr, cfg.scale, cfg.scale); if (o->kind != K_NONE) effects(cr, o);
     if (PET && o->kind != K_NONE) figure(cr, o);
-    double nap = clamp(o->nap, 0, 1), z = PET ? 1 : fmin(fmax(1 + o->zoom, .2), (SIZE / 2 - 6) / (extent() * cfg.scale)) * (1 - .1 * nap), m = clamp(o->mix, 0, 1);
+    double nap = clamp(o->nap, 0, 1), z = PET ? 1 : fmin(fmax(1 + o->zoom, .2), (SIZE / 2 - 6) / (extent() * cfg.scale * (1 + fmax(o->pl, 0)))) * (1 - .1 * nap), m = clamp(o->mix, 0, 1);
     for (int i = 0; i < 2; i++) { // old shape shrinks away while the new one pops in
         double f = i ? m : 1 - m; if (f < .02) continue;
         cairo_save(cr); cairo_scale(cr, z * (.5 + .5 * (i ? o->mix : f)), z * (.5 + .5 * (i ? o->mix : f)));
         cairo_push_group(cr); enum kind k = i ? o->kind : o->prev;
         if (!pointer(k)) { double q = 1 - .2 * o->pr * cfg.squash; cairo_translate(cr, o->schor ? o->sc * .6 : 0, o->schor ? 0 : o->sc * .6); cairo_scale(cr, q, q); }
+        if (!PET && (pointer(k) || k == K_MOVE)) rubber(cr, o, 0, 0); // the tip stays where it points
         glyph(cr, o, k);
         cairo_pop_group_to_source(cr); cairo_paint_with_alpha(cr, f * (1 - .2 * nap) * cfg.alpha); cairo_restore(cr);
     }
@@ -1130,7 +1144,7 @@ static void load_config(void) {
     while (fgets(l, sizeof l, f)) {
         char *v = strchr(l, '='); if (!v) continue; *v++ = 0; v[strcspn(v, "\r\n")] = 0; unsigned r, g, b;
         static const struct { const char *k; double *v, lo, hi; } num[] = {
-            { "scale", &cfg.scale, .5, 2.5 }, { "bounce", &cfg.bounce, 0, 1 }, { "turnspeed", &cfg.turnspeed, .2, 3 }, { "length", &cfg.length, .6, 1.7 }, { "squash", &cfg.squash, 0, 2 },
+            { "scale", &cfg.scale, .5, 2.5 }, { "bounce", &cfg.bounce, 0, 1 }, { "turnspeed", &cfg.turnspeed, .2, 3 }, { "length", &cfg.length, .6, 1.7 }, { "squash", &cfg.squash, 0, 2 }, { "pull", &cfg.pull, 0, 2 },
             { "rimwidth", &cfg.rimw, 0, 2 }, { "shadow", &cfg.shadow, 0, 2.5 }, { "opacity", &cfg.alpha, .3, 1 }, { "shine", &cfg.shine, 0, 2 }, { "shakesize", &cfg.shakesize, 1.5, 5 },
             { "shakesens", &cfg.shakesens, .4, 2.5 }, { "nap", &cfg.nap, 0, 60 }, { "fxsize", &cfg.fxsize, .4, 2 }, { "fxcount", &cfg.fxcount, .4, 2.5 }, { "fxtime", &cfg.fxtime, .2, 1.2 },
             { "scrollkick", &cfg.scrollkick, 0, 2 }, { "linkgrow", &cfg.linkgrow, 0, 2 } };
@@ -1190,7 +1204,7 @@ static int demo(const char *dir) { // the moving picture in the README: every po
     for (int f = -FR; f < FR; f++) { // the first round only warms up, so that the loop closes
         cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 5 * CW, 2 * CH); cairo_t *cr = cairo_create(s); cairo_set_source_rgb(cr, .075, .08, .10); cairo_paint(cr);
         for (int i = 0; i < 10; i++) { double m = fmin((f + FR) % FR / 80., 1), e = m * m * (3 - 2 * m) * 2 * M_PI, t = 100 + f / 30.;
-            opt.look = i; memcpy(cfg.c, hue[i], sizeof cfg.c); fxs[0].type = 1 + i % 9; o[i].x = 46 * sin(e); o[i].y = 30 * sin(2 * e); int q = (f + FR) % FR; if (q == 88 || q == 94) button(&o[i], 0, q == 88, t);
+            opt.look = i; memcpy(cfg.c, hue[i], sizeof cfg.c); fxs[0].type = 1 + i % 9; o[i].x = 46 * sin(e); o[i].y = 30 * sin(2 * e); int q = (f + FR) % FR; held[0] = q > 25 && q < 78; if (q == 88 || q == 94) button(&o[i], 0, q == 88, t);
             for (int k = 1; k <= 2; k++) step(&o[i], t + k / 60.);
             o[i].visible = 1; if (f < 0) continue;
             cairo_save(cr); cairo_rectangle(cr, i % 5 * CW, i / 5 * CH, CW, CH); cairo_clip(cr); paint(cr, &o[i], (i % 5 + .5) * CW - 12 + o[i].x, (i / 5 + .5) * CH - 14 + o[i].y); cairo_restore(cr); }
@@ -1212,8 +1226,8 @@ static int cliptest(void) { // nothing may be cut off, neither by the raster win
     cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, W); int bad = 0, first = opt.look == L_CUSTOM ? L_CUSTOM : 0, last = opt.look == L_CUSTOM ? L_CUSTOM : L_GHOST;
     for (int l = first; l <= last; l++) for (int c = 0; c < 3; c++) {
         if (getenv("DC_LOOK") && strcmp(getenv("DC_LOOK"), looks[l])) continue;
-        opt.look = l; opt.mode = FLOW; cfg.scale = set[c].scale; cfg.length = set[c].len; cfg.rimw = set[c].rim; cfg.shakesize = set[c].zoom; cfg.fxsize = set[c].fx; edgehits = 0; struct output o = { 0 }; double x = 0, y = 0, far1 = 0; memset(held, 0, sizeof held);
-        for (int f = 0; f < 240; f++) { double t = 100 + f / 60., a = f / 40. * M_PI * 2; kind = f > 150 && f < 180 ? K_LINK : K_ARROW; if (f < 80) { x += 24 * cos(a); y += 24 * sin(a); } else if (f < 140) x += f / 6 & 1 ? 90 : -90; // circles, then shaking
+        opt.look = l; opt.mode = FLOW; cfg.scale = set[c].scale; cfg.length = set[c].len; cfg.rimw = set[c].rim; cfg.shakesize = set[c].zoom; cfg.fxsize = set[c].fx; edgehits = 0; struct output o = { 0 }; double x = 0, y = 0, far1 = 0; memset(held, 0, sizeof held); cfg.pull = c ? 2 : 1;
+        for (int f = 0; f < 240; f++) { held[0] = f > 20 && f < 170; double t = 100 + f / 60., a = f / 40. * M_PI * 2; kind = f > 150 && f < 180 ? K_LINK : K_ARROW; if (f < 80) { x += 24 * cos(a); y += 24 * sin(a); } else if (f < 140) x += f / 6 & 1 ? 90 : -90; // circles, then shaking
             o.x = x; o.y = y; if (f == 190 || f == 210) button(&o, f == 190 ? 0 : 2, 1, t); if (f == 200 || f == 220) button(&o, f == 200 ? 0 : 2, 0, t); step(&o, t); o.visible = 1; if (f % 3) continue;
             cairo_t *cr = cairo_create(s); cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR); cairo_paint(cr); cairo_set_operator(cr, CAIRO_OPERATOR_OVER); paint(cr, &o, W / 2, W / 2); cairo_destroy(cr); cairo_surface_flush(s);
             const uint8_t *d = cairo_image_surface_get_data(s); int st = cairo_image_surface_get_stride(s);
@@ -1239,8 +1253,13 @@ static int clicktest(void) { // every effect, button and situation must put some
         for (int i = 0; i < 16; i++) if ((0xA500 | drag[k].id) >> (15 - i) & 1) d.px[((hy - 12) * w + hx - 12 + i) * 4 + 3] = 1;
         for (int y = 0; y < drag[k].h; y++) for (int x = 0; x < drag[k].w; x++) { int X = hx + drag[k].x + x, Y = hy + drag[k].y + y; if (X < w && Y < h) memset(d.px + (Y * w + X) * 4, 255, 4); }
         shape_id = -1; held[0] = drag[k].held; kind = K_ARROW; set_shape(&d.c, sizeof d); tests++; ok += kind != K_IMAGE; }
+    double most = 0, rest = 0, text = 0, wob = 0; cfg.pull = 1; image = NULL; // dragging: stretches a little, springs back, leaves text alone
+    for (int v = 0; v < 2; v++) { struct output o = { 0 }; memset(held, 0, sizeof held); kind = v ? K_TEXT : K_ARROW; o.x = o.y = 400; double t = 100;
+        for (int f = 0; f < 200; f++) { held[0] = f > 10 && f < 80; if (f > 20 && f < 70) o.x += 14; int busy = step(&o, t += 1 / 60.); o.visible = 1; if (v) text = fmax(text, fabs(o.pl)); else { most = fmax(most, o.pl); if (f > 80) wob = fmin(wob, o.pl); rest = fabs(o.pl) + busy; } } }
+    int elastic = most > .2 && most < .5 && wob < -.005 && wob > -.2 && rest < .01 && text < .001; memset(held, 0, sizeof held);
+    printf("drag stretch: %.0f %%, swings back to %.0f %%, text %.0f %%%s\n", most * 100, wob * 100, text * 100, elastic ? "" : "  WRONG");
     int edge = here(3, 0, 1050, 1680, 0) == 1 && here(1049, 1679, 1050, 1680, 0) == 1 && !here(0, 0, 1050, 1680, 0) && here(0, 0, 1050, 1680, 1) == 2 && !here(1050, 5, 1050, 1680, 1) && !here(5, -1, 1050, 1680, 1);
-    printf("drags: %d of %d clean, monitors %s\n", ok, tests, edge ? "fine" : "WRONG"); return bad || ok != tests || !edge;
+    printf("drags: %d of %d clean, monitors %s\n", ok, tests, edge ? "fine" : "WRONG"); return bad || ok != tests || !edge || !elastic;
 }
 static int inspect(const char *file) { // lists animations and bones for the settings window
     char err[200] = ""; struct model *m = model_load(file, err, sizeof err); if (!m) { fprintf(stderr, "%s\n", err); return 1; }

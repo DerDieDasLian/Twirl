@@ -17,7 +17,7 @@ DATA = os.path.join(GLib.get_user_data_dir(), "twirl"); CURSORS = os.path.join(D
 AUTOSTART = os.path.join(GLib.get_user_config_dir(), "autostart", "twirl.desktop")
 DEFAULTS = {"revision": "0", "updates": "auto", "style": "drop", "color": "#2f7bf6", "scale": "1.15", "bounce": "0.55", "length": "1.00", "rim": "auto", "rimwidth": "1.00", "shadow": "1.00", "opacity": "1.00", "shine": "1.00",
             "turn": "1", "hold": "1", "turnspeed": "1.00", "shake": "1", "shakesize": "3.50", "shakesens": "1.00", "idle": "1", "nap": "6",
-            "click": "1", "effect": "splash", "effect2": "splash", "effect3": "splash", "squash": "1.00", "fxsize": "1.00", "fxcount": "1.00", "fxtime": "0.45", "scroll": "1", "arrows": "1", "scrollkick": "1.00", "linkgrow": "1.00", "dot": "1", "lang": ""}
+            "click": "1", "effect": "splash", "effect2": "splash", "effect3": "splash", "squash": "1.00", "pull": "1.00", "fxsize": "1.00", "fxcount": "1.00", "fxtime": "0.45", "scroll": "1", "arrows": "1", "scrollkick": "1.00", "linkgrow": "1.00", "dot": "1", "lang": ""}
 LOOKS = [("drop", "Tropfen", "Drop"), ("glass", "Wasser", "Water"), ("jelly", "Gelee", "Jelly"), ("beads", "Perlen", "Beads"), ("outline", "Kontur", "Outline"), ("crystal", "Kristall", "Crystal"),
          ("3d", "3D-Pfeil", "3D arrow"), ("arrow", "Pfeil", "Arrow"), ("rocket", "Rakete", "Rocket"), ("ghost", "Geist", "Ghost")]
 COLORS = ["#2f7bf6", "#141418", "#f4f4f6", "#19b58a", "#f5a524", "#ee4b4b", "#ec5fa5"]
@@ -350,7 +350,7 @@ class Window(Gtk.ApplicationWindow):
         own = [("img:" + os.path.basename(f), os.path.basename(f)[:-4]) for f in sorted(glob.glob(os.path.join(glob.escape(EFFECTS), "*.png")))]; opts = [(x, T(de, en)) for x, de, en in FX] + own
         for text, key in ((T("Linke Taste", "Left button"), "effect"), (T("Rechte Taste", "Right button"), "effect2"), (T("Mausrad-Klick", "Wheel click"), "effect3")): k.append(self.choice(text, key, opts))
         b = Gtk.Button(label=T("Eigenes Effekt-Bild hinzufügen …", "Add your own effect picture …")); b.connect("clicked", self.on_add_effect); k.append(b); self.fxmsg = self.dim(""); self.fxmsg.set_visible(False); k.append(self.fxmsg)
-        for a in ((T("Eindrücken", "Squash"), "squash", 0, 2), (T("Reichweite", "Reach"), "fxsize", .4, 2), (T("Anzahl", "Amount"), "fxcount", .4, 2.5), (T("Dauer", "Duration"), "fxtime", .2, 1.2)): k.append(self.slider(*a))
+        for a in ((T("Eindrücken", "Squash"), "squash", 0, 2), (T("Dehnen", "Stretch"), "pull", 0, 2), (T("Reichweite", "Reach"), "fxsize", .4, 2), (T("Anzahl", "Amount"), "fxcount", .4, 2.5), (T("Dauer", "Duration"), "fxtime", .2, 1.2)): k.append(self.slider(*a))
         k = self.card(p); k.append(self.head(T("Scrollen und Links", "Scrolling and links"))); k.append(self.switch(T("Auf Scrollen reagieren", "React to scrolling"), "scroll")); k.append(self.switch(T("Pfeile in Scrollrichtung", "Arrows in scroll direction"), "arrows"))
         k.append(self.slider(T("Wippen", "Kick"), "scrollkick", 0, 2)); k.append(self.slider(T("Links", "Links"), "linkgrow", 0, 2))
         self.access = self.card(p); self.note = self.dim(T("Für Klicks und Scrollen muss die Maus lesbar sein. Das gilt dann für alle deine Programme, Tastaturen bleiben gesperrt.",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- **Dragging:** the pointer stretches a little like rubber while you drag something and springs back when you let go. Set how much under Reactions, 0 turns it off.
+
 ## 0.1.1
 
 - **Clicks with several monitors:** the effect no longer appears on the wrong monitor when something moves there.
